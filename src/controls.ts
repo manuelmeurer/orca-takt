@@ -1,7 +1,7 @@
 import { outcomeWords, wordsFor } from './action-words'
 import { view, type Child, type View } from './dom'
 import { isSame } from './offers'
-import { note } from './parts'
+import { notes } from './parts'
 import type { Action, ActionState, Offer, Outcome } from './protocol'
 import { MINUTE } from './time'
 
@@ -18,9 +18,9 @@ type Shown = Omit<ActionState, 'id'> & { id?: number }
 
 export type Controls = ReturnType<typeof createControls>
 
-export type ControlOptions = {
+type ControlOptions = {
   act: (action: Action) => Promise<ActionState | Outcome>
-  state: (seen?: number) => Promise<ActionState | null>
+  state: (input?: { id?: number; seen?: number }) => Promise<ActionState | null>
   /** Something changed: read again now. */
   onSettled: () => void
   onChange: () => void
@@ -43,6 +43,8 @@ export function createControls(options: ControlOptions) {
   const { act, state, onSettled, onChange, fallbackId } = options
   let question: Question | undefined
   let shown: Shown | undefined
+  /** What its button would say now. */
+  let consequencesNow: (() => string[]) | undefined
   let openerId = ''
   let focusedId = ''
   let returnsFocus = false
@@ -69,13 +71,14 @@ export function createControls(options: ControlOptions) {
     question = undefined
   }
 
-  function ask(offer: Offer, consequences: string[], id: string): void {
+  function ask(offer: Offer, consequences: () => string[], id: string): void {
     if (isRunning() || (question && isSame(question.action, offer.action)))
       return
     forget()
     dropQuestion()
     openerId = id
-    question = { ...offer, consequences: consequences.filter(Boolean), askedAt: performance.now() }
+    consequencesNow = consequences
+    question = { ...offer, consequences: consequences().filter(Boolean), askedAt: performance.now() }
     questionTimer = setTimeout(() => change(dropQuestion), options.questionMs)
     onChange()
     document.getElementById(KEEP_ID)?.focus()
@@ -85,7 +88,7 @@ export function createControls(options: ControlOptions) {
   function forget(): void {
     clearTimeout(timer)
     if (shown?.id !== undefined)
-      void state(shown.id).catch(() => null)
+      void state({ seen: shown.id }).catch(() => null)
     shown = undefined
   }
 
@@ -102,7 +105,7 @@ export function createControls(options: ControlOptions) {
     onSettled()
   }
 
-  const unknown = (): Outcome => ({ kind: 'unknown', endedAt: Date.now() })
+  const unknown = (message?: string): Outcome => ({ kind: 'unknown', message, endedAt: Date.now() })
 
   function follow(next: ActionState): void {
     shown = next
@@ -117,15 +120,16 @@ export function createControls(options: ControlOptions) {
   async function check(running: ActionState): Promise<void> {
     let next: ActionState | null = running
     try {
-      next = await state()
+      next = await state({ id: running.id })
     } catch {
       // Asked again below, until it took too long.
     }
     if (isStopped || shown?.id !== running.id)
       return
     const passed = Date.now() - running.startedAt
-    // Without it, the worker was started again and can't tell.
-    if (next?.id !== running.id || (!next.outcome && passed > options.giveUpMs))
+    if (!next)
+      settle(unknown('The plugin was started again meanwhile and cannot tell.'))
+    else if (!next.outcome && passed > options.giveUpMs)
       settle(unknown())
     else
       follow(next)
@@ -161,6 +165,13 @@ export function createControls(options: ControlOptions) {
     }
   }
 
+  /** It is about what the panel shows, so it goes when that changes. */
+  function withdraw({ action, target }: Question): void {
+    leave()
+    dropQuestion()
+    shown = { action, target, startedAt: Date.now(), outcome: { kind: 'changed', endedAt: Date.now() } }
+  }
+
   function dismiss(): void {
     change(dropQuestion)
   }
@@ -179,7 +190,7 @@ export function createControls(options: ControlOptions) {
       'div',
       { key: 'question', role: 'dialog', 'aria-labelledby': `${PREFIX}title`, 'aria-describedby': `${PREFIX}text` },
       view('strong', { id: `${PREFIX}title` }, `${task}?`),
-      view('div', { id: `${PREFIX}text` }, consequences.map((text, index) => view('p', { key: `${index}`, class: 'note' }, text))),
+      view('div', { id: `${PREFIX}text` }, notes(consequences)),
       view(
         'div',
         { class: 'actions' },
@@ -197,7 +208,7 @@ export function createControls(options: ControlOptions) {
   function endView({ tone, title, details }: ReturnType<typeof outcomeWords>): Child[] {
     return [
       view('strong', { class: `outcome ${tone}` }, title),
-      details.filter(Boolean).map((text, index) => view('p', { key: `${index}`, class: 'note' }, text))
+      notes(details.filter(Boolean))
     ]
   }
 
@@ -206,6 +217,8 @@ export function createControls(options: ControlOptions) {
     button(offer: Offer | undefined, id: string, consequences: () => string[]): View | null {
       if (!offer)
         return null
+      if (id === openerId)
+        consequencesNow = consequences
       const { verb, task } = wordsFor(offer.action, offer.target)
       const isBusy = isRunning()
       return view(
@@ -217,24 +230,21 @@ export function createControls(options: ControlOptions) {
           'aria-haspopup': 'dialog',
           // Not `disabled`, which would drop the focus.
           'aria-disabled': isBusy ? 'true' : undefined,
-          title: isBusy ? 'Another action is running' : undefined,
-          onclick: () => ask(offer, consequences(), id)
+          title: isBusy ? 'Another change is running' : undefined,
+          onclick: () => ask(offer, consequences, id)
         },
         verb
       )
     },
 
-    /** Before each draw. The question is about what the panel shows: it goes when that changes. */
+    /** Before each draw. */
     update(offers: Offer[]): void {
       focusedId = document.activeElement?.id ?? ''
       if (!question)
         return
       const { action, target } = question
-      if (offers.some(offer => offer.target === target && isSame(offer.action, action)))
-        return
-      leave()
-      dropQuestion()
-      shown = { action, target, startedAt: Date.now(), outcome: { kind: 'changed', endedAt: Date.now() } }
+      if (!offers.some(offer => offer.target === target && isSame(offer.action, action)))
+        withdraw(question)
     },
 
     /** After each draw. */
@@ -254,7 +264,10 @@ export function createControls(options: ControlOptions) {
 
     dismiss,
 
+    /** To be drawn after the buttons, which tell what a question would say now. */
     strip(): View {
+      if (question && consequencesNow?.().filter(Boolean).join('\n') !== question.consequences.join('\n'))
+        withdraw(question)
       const ended = shown?.outcome && outcomeWords(shown, shown.outcome)
       return view(
         'footer',

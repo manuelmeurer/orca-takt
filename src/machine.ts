@@ -3,7 +3,7 @@ import { view, type View } from './dom'
 import { join, memory, percent } from './format'
 import { runningJobs } from './jobs'
 import type { Tools } from './log-view'
-import { buttonRow, note, settingRow, tone } from './parts'
+import { buttonRow, note, notes, settingRow, tone } from './parts'
 import type { Action, Gpu, Job, Machine, Meter, Stat } from './protocol'
 import type { Scope } from './this-project'
 
@@ -144,7 +144,7 @@ function readings({ subtitle, hint, detail, stats, gpus, facts }: Machine): View
     'details',
     { class: 'readings' },
     view('summary', {}, view('span', { class: 'note' }, kind || 'All readings')),
-    lines.map((line, index) => view('p', { key: `${index}`, class: 'note' }, line))
+    notes(lines)
   )
 }
 
@@ -186,7 +186,7 @@ function settingsPart(machine: Machine, jobs: Job[], tools: Tools): View | null 
     view('ul', { class: 'settings' }, ...rows),
     buttonRow(offerButton('sleep', machine, tools)),
     note(sleepNote || undefined),
-    isAdmin ? null : note("Takt lets only the coordinator's machine change these from here. On the machine itself, use takt machine set.")
+    isAdmin ? null : note("Only Takt's coordinator can change these here. To turn jobs on or off on the machine itself, run takt machine set --jobs on (or off) there.")
   )
 }
 

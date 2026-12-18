@@ -2,7 +2,7 @@ import { cancelConsequences } from './action-words'
 import { view, type Child, type View } from './dom'
 import { ago, join, memory, since } from './format'
 import { logView, type Tools } from './log-view'
-import { buttonRow, more, note, tone } from './parts'
+import { buttonRow, more, note, notes, tone } from './parts'
 import { SHOWN_FAILURES } from './protocol'
 import type { Failure, Fleet, HistoryEntry, Job } from './protocol'
 import { hiddenNote, inScope, type Scope } from './this-project'
@@ -43,8 +43,8 @@ function cancelButton(job: Job, elementId: string, { controls }: Tools): View | 
   const offer = job.offers?.[0]
   if (offer?.action.name !== 'cancel')
     return null
-  const { job: id, isRunning } = offer.action
-  return buttonRow(controls.button(offer, `${elementId}-cancel`, () => cancelConsequences(job, id, isRunning)))
+  const { action } = offer
+  return buttonRow(controls.button(offer, `${elementId}-cancel`, () => cancelConsequences(job, action)))
 }
 
 function jobRow(job: Job, columns: Child[], scope: Scope | null, tools: Tools, logged?: LoggedPart): View {
@@ -101,7 +101,7 @@ function jobRow(job: Job, columns: Child[], scope: Scope | null, tools: Tools, l
         note(logged?.state, 'state'),
         warning !== reason ? note(warning, 'warning-text') : null,
         note(requestedBy && `Requested by ${requestedBy}`),
-        details.map((text, index) => view('p', { key: `${index}` }, text)),
+        notes(details, ''),
         ...(logged?.content(isOpen) ?? []),
         cancelButton(job, elementId, tools)
       )

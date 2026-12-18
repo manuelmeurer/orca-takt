@@ -7,7 +7,7 @@ import { accountsJson, fleetJson, host, rows } from './action-data'
 import { offersIn, safeId } from './offers'
 import { DEFAULTS } from './panel'
 import { parseAccounts, parseFleet } from './parse'
-import type { Action, ActionState, Outcome } from './protocol'
+import type { Action, ActionState } from './protocol'
 import { ACTION_MS, createTakt } from './takt'
 import { deactivate, start } from './worker'
 
@@ -29,7 +29,7 @@ function reading(view: 'fleet' | 'accounts', json: object): void {
 }
 
 /** `body` is what the program does with anything but a reading. */
-async function mount(body = 'true', options = {}) {
+async function mount(body = 'true', { isNew = false, ...options }: { isNew?: boolean; timeoutMs?: number } = {}) {
   reading('fleet', fleetJson)
   reading('accounts', accountsJson)
   const path = join(folder, 'takt')
@@ -44,8 +44,10 @@ async function mount(body = 'true', options = {}) {
     default: orca => start(orca, createTakt({ programs: [path], ...options }), async () => {}),
     deactivate
   })
-  await worker.request('fleet')
-  await worker.request('accounts')
+  if (!isNew) {
+    await worker.request('fleet')
+    await worker.request('accounts')
+  }
   writeFileSync(join(folder, 'order'), '')
   const read = (name: string) => readFileSync(join(folder, name), 'utf8').trim().split('\n').filter(Boolean)
   const settled = async (): Promise<ActionState> => {
@@ -61,14 +63,14 @@ async function mount(body = 'true', options = {}) {
   return { act, settled, ran: () => read('ran'), order: () => read('order') }
 }
 
-const cancel: Action = { name: 'cancel', job: 'test-1', isRunning: true }
+const cancel: Action = { name: 'cancel', job: 'test-1', isRunning: true, isShared: false }
 const impact = 'New launches only.'
 
 const COMMANDS: [Action, string][] = [
   [cancel, '<cancel><test-1>'],
-  [{ name: 'cancel', job: 'lint-2', isRunning: false }, '<cancel><lint-2>'],
-  [{ name: 'wake', machine: 'dozing' }, '<wake><dozing>'],
-  [{ name: 'sleep', machine: 'idle' }, '<sleep><idle>'],
+  [{ name: 'cancel', job: 'lint-2', isRunning: false, isShared: false }, '<cancel><lint-2>'],
+  [{ name: 'wake', machine: 'dozing', hasCommand: false }, '<wake><dozing>'],
+  [{ name: 'sleep', machine: 'idle', hasCommand: false }, '<sleep><idle>'],
   [{ name: 'jobs', machine: 'busy', on: false, isBusy: true }, '<machine><set><busy><--jobs><off>'],
   [{ name: 'autoSleep', machine: 'idle', on: true }, '<machine><set><idle><--auto-sleep><on>'],
   [{ name: 'interactive', machine: 'base', on: true }, '<machine><set><base><--interactive><on>'],
@@ -97,16 +99,17 @@ test('runs nothing that its reading does not offer, whatever the panel sends', a
     undefined, null, 7, 'cancel', [], {}, [cancel], ['cancel', 'test-1'],
     { name: 'drain' }, { name: 'gc' }, { name: 'remove', machine: 'idle' }, { name: 'constructor' },
     { name: 'cancel' },
-    { name: 'cancel', job: 'other-1', isRunning: true },
-    { name: 'cancel', job: '--help', isRunning: true },
-    { name: 'cancel', job: 'test-1; touch x', isRunning: true },
-    { name: 'cancel', job: ['test-1'], isRunning: true },
-    { name: 'cancel', job: 'test-1', isRunning: false },
+    { name: 'cancel', job: 'other-1', isRunning: true, isShared: false },
+    { name: 'cancel', job: '--help', isRunning: true, isShared: false },
+    { name: 'cancel', job: 'test-1; touch x', isRunning: true, isShared: false },
+    { name: 'cancel', job: ['test-1'], isRunning: true, isShared: false },
+    { name: 'cancel', job: 'test-1', isRunning: false, isShared: false },
     { ...cancel, extra: '--verbose' },
-    { name: 'wake', machine: 'idle' },
-    { name: 'sleep', machine: 'base' },
-    { name: 'sleep', machine: 'busy' },
-    { name: 'sleep', machine: 'dozing' },
+    { name: 'wake', machine: 'idle', hasCommand: false },
+    { name: 'sleep', machine: 'idle', hasCommand: true },
+    { name: 'sleep', machine: 'base', hasCommand: false },
+    { name: 'sleep', machine: 'busy', hasCommand: false },
+    { name: 'sleep', machine: 'dozing', hasCommand: false },
     { name: 'autoSleep', machine: 'base', on: true },
     { name: 'jobs', machine: 'busy', on: '--jobs', isBusy: true },
     { name: 'jobs', machine: 'busy', on: true, isBusy: true },
@@ -128,7 +131,7 @@ test('looks again right before, and stops when something changed meanwhile', asy
   const started = { ...rows[4], id: 'new-3', machine: 'idle' }
   const cases: [Action, 'fleet' | 'accounts', object][] = [
     [cancel, 'fleet', without('test-1')],
-    [{ name: 'sleep', machine: 'idle' }, 'fleet', { ...fleetJson, rows: [...rows, started] }],
+    [{ name: 'sleep', machine: 'idle', hasCommand: false }, 'fleet', { ...fleetJson, rows: [...rows, started] }],
     [{ name: 'jobs', machine: 'idle', on: false, isBusy: false }, 'fleet', { ...fleetJson, rows: [...rows, started] }],
     [{ name: 'account', provider: 'codex', account: 'home', impact }, 'accounts', { rows: [{ ...accountsJson.rows[1], switch: undefined, badge: 'Selected' }] }]
   ]
@@ -168,18 +171,18 @@ test('does not trust a reading that began before the action', async () => {
 
 test('runs one action at a time, also for two requests at once', async () => {
   const { act, settled, ran } = await mount('sleep 0.2')
-  const answers = await Promise.all([act(cancel), act(cancel), act({ name: 'wake', machine: 'dozing' })])
+  const answers = await Promise.all([act(cancel), act(cancel), act({ name: 'wake', machine: 'dozing', hasCommand: false })])
   assert.deepEqual(answers.map(answer => ('kind' in answer ? answer.kind : 'started')), ['started', 'busy', 'busy'])
   await settled()
   assert.equal(ran().length, 1)
-  assert.ok('id' in (await act({ name: 'wake', machine: 'dozing' })))
+  assert.ok('id' in (await act({ name: 'wake', machine: 'dozing', hasCommand: false })))
   await settled()
   assert.equal(ran().length, 2)
 })
 
 test("passes on why Takt refused, and writes neither that nor a job's name to its log", async () => {
   const { act, settled, ran } = await mount("echo 'takt: versions differ' >&2; echo 'takt: idle may not sleep other machines' >&2; exit 1")
-  await act({ name: 'sleep', machine: 'idle' })
+  await act({ name: 'sleep', machine: 'idle', hasCommand: false })
   const { outcome } = await settled()
   assert.deepEqual([outcome?.kind, outcome?.message], ['refused', 'idle may not sleep other machines'])
   await pause(50)
@@ -195,7 +198,7 @@ test('does not call an action failed when its end is not known, nor tries it aga
   ] as const
   for (const [body, options] of cases) {
     const { act, settled, ran } = await mount(body, options)
-    await act({ name: 'wake', machine: 'dozing' })
+    await act({ name: 'wake', machine: 'dozing', hasCommand: false })
     assert.equal((await settled()).outcome?.kind, 'unknown', body)
     await pause(50)
     assert.equal(ran().length, 1)
@@ -222,14 +225,27 @@ test('keeps how it ended until the panel has seen it', async () => {
   const { id } = await settled()
   assert.equal((await worker.request('action', { seen: id - 1 }))?.id, id)
   assert.equal(await worker.request('action', { seen: id }), null)
+  // Another panel may have started it, and still wait for it.
+  assert.equal((await worker.request('action', { id }))?.outcome?.kind, 'done')
+  await act({ name: 'wake', machine: 'dozing', hasCommand: false })
+  assert.equal((await worker.request('action', { id }))?.action.name, 'cancel')
+  assert.equal((await settled()).action.name, 'wake')
+  assert.equal(await worker.request('action', { id: 1 }), null)
 })
 
-test('goes on when the panel that asked closes', async () => {
-  const { act, settled, ran } = await mount('sleep 0.1')
-  const answer = (await act(cancel)) as ActionState | Outcome
-  assert.ok('id' in answer)
-  assert.equal((await settled()).id, answer.id)
+test('reads first when it was started again and the panel still shows its offers', async () => {
+  const account: Action = { name: 'account', provider: 'codex', account: 'home', impact }
+  const { act, settled, ran } = await mount('true', { isNew: true })
+  assert.ok('id' in (await act(account)))
+  assert.equal((await settled()).outcome?.kind, 'done')
   assert.equal(ran().length, 1)
+  await worker.deactivate()
+
+  const unread = await mount('true', { isNew: true })
+  writeFileSync(join(folder, 'accounts'), 'no JSON')
+  const answer = await unread.act(account)
+  assert.ok('kind' in answer && answer.kind === 'unread')
+  assert.deepEqual(unread.ran(), [])
 })
 
 test('waits longer than Takt does for a machine to wake, and the panel longer still', () => {

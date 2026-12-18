@@ -82,6 +82,10 @@ export class StubElement {
     this.page.activeElement = this
   }
 
+  everything(): StubElement[] {
+    return [this, ...this.children.flatMap(child => child.everything())]
+  }
+
   /** Itself and everything below it that a person could see. */
   visible(): StubElement[] {
     if (this.attributes.has('hidden'))

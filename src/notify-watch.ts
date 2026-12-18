@@ -1,5 +1,6 @@
 // Each watch is told of every good reading and answers with what is new in it. All times are in ms.
 // What the first reading has, also the first after `restart`, is never new.
+import { join } from './format'
 import { limitsOf, NEARLY_USED_UP, NO_LONGER_NEARLY, type Limit } from './limits'
 import type { FailedJob, Jobs, QueuedJob } from './notify-jobs'
 import type { Accounts } from './protocol'
@@ -58,7 +59,7 @@ export function createFailureWatch() {
   }
 }
 
-export type WaitingJob = QueuedJob & { waited: number }
+type WaitingJob = QueuedJob & { waited: number }
 
 /** Counts by `steady`, the time on a clock that nobody sets, also for `createdAt`, which is by the other one. */
 export function createQueueWatch() {
@@ -108,7 +109,7 @@ export function createQueueWatch() {
   }
 }
 
-export type HighLimit = Limit & { account: string }
+type HighLimit = Limit & { account: string }
 
 export function createLimitWatch() {
   const seen = createMemory<{ isHigh: boolean; reset?: string; resetsAt?: number }>()
@@ -120,7 +121,7 @@ export function createLimitWatch() {
       for (const { key, title, subtitle, meters } of accounts)
         for (const limit of meters.flatMap(limitsOf)) {
           const id = JSON.stringify([key, limit.name, limit.model])
-          const account = subtitle ? `${title} · ${subtitle}` : title
+          const account = join(title, subtitle)
           // Two of one name can't be told apart, so the higher one counts.
           if ((limits.get(id)?.used ?? -1) <= (limit.used ?? -1))
             limits.set(id, { ...limit, account })

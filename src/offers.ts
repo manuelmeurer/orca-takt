@@ -12,9 +12,9 @@ function safeName(value: unknown): string | undefined {
   return typeof value === 'string' && /^[\p{L}\p{N}][\p{L}\p{N} _.'’()-]{0,99}$/u.test(value) ? value : undefined
 }
 
-export function jobOffers(id: string | undefined, state: string | undefined, target: string): Offer[] | undefined {
+export function jobOffers(id: string | undefined, state: string | undefined, isShared: boolean, target: string): Offer[] | undefined {
   return id && (state === 'running' || state === 'queued')
-    ? [{ action: { name: 'cancel', job: id, isRunning: state === 'running' }, target }]
+    ? [{ action: { name: 'cancel', job: id, isRunning: state === 'running', isShared }, target }]
     : undefined
 }
 
@@ -25,14 +25,14 @@ export function machineOffers({ name, isOnline, canWake, isBusy, settings }: Mac
   const machine = safeName(name)
   if (!machine)
     return undefined
-  const { isCoordinator, isAdmin, sleepBlock, jobs, autoSleep, interactive } = settings
+  const { isCoordinator, isAdmin, hasPowerCommands: hasCommand, sleepBlock, jobs, autoSleep, interactive } = settings
   const canSleep = isCoordinator === false && !sleepBlock
   const actions: Action[] = []
   if (isOnline === false && canWake === true)
-    actions.push({ name: 'wake', machine })
+    actions.push({ name: 'wake', machine, hasCommand })
   // Takt refuses to put a machine to sleep while it runs a job.
   if (isOnline === true && canSleep && !isBusy)
-    actions.push({ name: 'sleep', machine })
+    actions.push({ name: 'sleep', machine, hasCommand })
   if (isAdmin && jobs !== undefined)
     actions.push({ name: 'jobs', machine, on: !jobs, isBusy: jobs && isBusy })
   if (isAdmin && (autoSleep || (autoSleep === false && canSleep)))

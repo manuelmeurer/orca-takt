@@ -4,7 +4,7 @@ import { view, type Child, type View } from './dom'
 import { usedUpIn, windowLength } from './forecast'
 import { duration, join, percent } from './format'
 import { limitsOf, NEARLY_USED_UP, tooltipLines, type Limit } from './limits'
-import { buttonRow, emptyState, more, note, settingRow, tone } from './parts'
+import { buttonRow, emptyState, more, note, notes, settingRow, tone } from './parts'
 import type { Account, Accounts, Meter, Snapshot } from './protocol'
 import { MINUTE } from './time'
 
@@ -61,8 +61,8 @@ function usage(meter: Meter, provider: string | undefined, isCurrent: boolean): 
     view('span', { class: 'number' }, used === null ? '–' : reading),
     view('span', { class: 'number time', title: hint }, hint ?? ''),
     limits.length > 0 ? note(join(...limits), 'limits') : null,
-    warnings.map((warning, index) => view('p', { key: `${index}`, class: 'forecast' }, warning)),
-    dates.map((date, index) => view('p', { key: `${index}`, class: 'reset' }, date))
+    notes(warnings, 'forecast'),
+    notes(dates, 'reset')
   )
 }
 

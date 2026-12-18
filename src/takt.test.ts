@@ -81,7 +81,7 @@ describe('takt', () => {
     assert.equal((await takt.fleet()).problem, null)
   })
 
-  test('reports other errors with their first line', async () => {
+  test("reports other errors in Takt's own words", async () => {
     const takt = createTakt({ programs: [program('echo "takt: bad flag" >&2; echo more >&2; exit 2')] })
     assert.deepEqual((await takt.fleet()).problem, { kind: 'failed', message: 'bad flag' })
   })

@@ -1,4 +1,4 @@
-// What both views use.
+// What the views share.
 import { view, type Child, type View } from './dom'
 import { oldData } from './format'
 import type { Poll } from './poll'
@@ -31,6 +31,10 @@ const PROBLEMS: Record<Problem['kind'], { title: string; help: string }> = {
 
 export function note(text: string | undefined, className = 'note'): View | null {
   return text ? view('p', { class: className }, text) : null
+}
+
+export function notes(texts: string[], className = 'note'): View[] {
+  return texts.map((text, index) => view('p', { key: `${index}`, class: className }, text))
 }
 
 export function buttonRow(button: View | null, key?: string): View | null {

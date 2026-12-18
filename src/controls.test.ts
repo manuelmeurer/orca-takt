@@ -69,8 +69,8 @@ test('ignores a second press that comes too soon for an answer', async () => {
 })
 
 test('closes with Escape or the safe answer, and gives the focus back', async () => {
-  const { page, acts, ask, press, focused, strip } = await panel()
-  for (const close of [() => page.emit('keydown', { key: 'Escape', preventDefault: () => {} }), () => press('Keep job')]) {
+  const { acts, ask, press, pressKey, focused, strip } = await panel()
+  for (const close of [() => pressKey('Escape'), () => press('Keep job')]) {
     await ask()
     close()
     assert.equal(strip(), '')
@@ -104,7 +104,7 @@ test('keeps the question, its elements and the focus through refreshes', async (
   assert.equal(focused(), 'action-keep')
 })
 
-test('drops the question when its job starts, ends or is gone', async () => {
+test('drops the question when its job is gone or goes back to the queue', async () => {
   const gone = { ...fleetJson, rows: rows.slice(0, 4), log: [] }
   const requeued = { ...gone, rows: [...gone.rows, job('queue', 'test-1', 'Unit tests')] }
   for (const next of [gone, requeued]) {
@@ -118,6 +118,26 @@ test('drops the question when its job starts, ends or is gone', async () => {
   }
 })
 
+test('drops the question when what it says is no longer so', async () => {
+  const { page, ask, change, strip } = await panel()
+  await ask()
+  assert.ok(strip().includes('stopped on busy'))
+  await change({ ...fleetJson, rows: [...rows.slice(0, 4), job('job', 'test-1', 'Unit tests', 'idle')] })
+  assert.ok(!page.getElementById('action-confirm'))
+  assert.ok(strip().includes('Could not cancel Unit tests') && strip().includes('Nothing was changed'))
+})
+
+test("says that a job which shares the cancelled one's run then runs by itself", async () => {
+  const { ask, change, strip, press } = await panel()
+  await ask()
+  assert.ok(!strip().includes('shares its run'))
+  press('Keep job')
+  const sharer = job('queue', 'test-9', 'Unit tests again')
+  await change({ ...fleetJson, rows: [...rows, { ...sharer, job: { ...sharer.job, shares: 'test-1' } }] })
+  await ask()
+  assert.ok(strip().includes('Another job shares its run'))
+})
+
 test('sends the confirmed action once, says that it runs, and blocks the others', async () => {
   const { acts, ask, confirm, strip, labelled, open, toggle, end, count, press, focused, page } = await panel()
   await ask()
@@ -125,7 +145,7 @@ test('sends the confirmed action once, says that it runs, and blocks the others'
   confirm()
   button?.onclick?.()
   await pause(5)
-  assert.deepEqual(acts, [{ name: 'cancel', job: 'test-1', isRunning: true }])
+  assert.deepEqual(acts, [{ name: 'cancel', job: 'test-1', isRunning: true, isShared: false }])
   assert.equal(focused(), 'action-strip')
   press('Accounts')
   press('Fleet')
@@ -191,6 +211,7 @@ test('calls an action without a clear answer unclear, not failed', async () => {
   restarted.state.action = null
   await pause(40)
   isUnclear(restarted.strip())
+  assert.ok(restarted.strip().includes('The plugin was started again'))
 
   const silent = await panel()
   await silent.ask()
@@ -234,11 +255,11 @@ test('says when another action was already running', async () => {
   await ask()
   confirm()
   await pause(5)
-  assert.ok(strip().includes('Another action is still running') && strip().includes('Nothing was changed'))
+  assert.ok(strip().includes('Another change is still running') && strip().includes('Nothing was changed'))
 })
 
 test('opens with the action that runs, or that just ended', async () => {
-  const running: ActionState = { id: 3, action: { name: 'wake', machine: 'dozing' }, target: 'dozing', startedAt: Date.now() }
+  const running: ActionState = { id: 3, action: { name: 'wake', machine: 'dozing', hasCommand: false }, target: 'dozing', startedAt: Date.now() }
   // As when Orca loads the panel again.
   const again = await show({ ...ready, action: running })
   assert.ok(again.text().includes('Waking dozing'))
@@ -263,14 +284,13 @@ test("explains each of a machine's actions, and shows the settings' state", asyn
   const answers: [string, string, string[]][] = [
     ['busy', 'Turn off jobs on busy', ['go back to the queue and start over']],
     ['busy', 'Turn on Interactive mode on busy', ['2 cores and 4G of memory', 'lowest priority']],
-    ['idle', 'Put to sleep: idle', ['Everything on it pauses']],
-    ['idle', 'Turn on automatic sleep for idle', ['after 10m without jobs']],
+    ['idle', 'Put to sleep: idle', ['Everything on it pauses', 'Takt may wake it']],
+    ['idle', 'Turn on automatic sleep for idle', ['after 10m without jobs', 'goes to sleep at once', 'Everything on it then pauses']],
     ['base', 'Turn off jobs on base', ['Nothing runs there now', 'Orca runs on this machine']]
   ]
   for (const [machine, label, expected] of answers) {
     const section = find('section', machine)
-    const everything = (element: typeof section): (typeof section)[] => [element, ...element.children.flatMap(everything)]
-    const details = everything(section).filter(element => element.tag === 'details')
+    const details = section.everything().filter(element => element.tag === 'details')
     details.slice(0, 1).concat(details.filter(element => element.children[0]?.textContent === 'Settings')).forEach(element => element.setAttribute('open', ''))
     labelled(label)?.onclick?.()
     for (const words of expected)

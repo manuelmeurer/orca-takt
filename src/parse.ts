@@ -2,10 +2,10 @@
 import { join } from './format'
 import { accountOffers, jobOffers, machineOffers, safeId } from './offers'
 import { projectKey } from './project-key'
-import { SHOWN_FAILURES } from './protocol'
+import { MAX_LABEL, SHOWN_FAILURES } from './protocol'
 import type { Account, Accounts, Failure, Fleet, Gpu, HistoryEntry, Job, LoggedJob, Machine, MachineSettings, Meter, Stat } from './protocol'
 
-type Json = Record<string, unknown>
+export type Json = Record<string, unknown>
 
 // Orca refuses answers above 1 MiB or 10,000 objects.
 const MAX_JOBS = 50
@@ -24,7 +24,6 @@ const MAX_EVENTS = 10
 const MAX_BYTES = 1_040_000
 const MAX_EARLIER = 4
 const MAX_TEXT = 160
-const MAX_LABEL = 40
 const MAX_FACT = 80
 /** Names a reset for every limit. */
 const MAX_TOOLTIP = 300
@@ -217,7 +216,7 @@ function job(row: Json): Omit<Job, 'key'> {
     requestedBy,
     waitShort: text(row.wait_short),
     at: number(row.at),
-    offers: jobOffers(safeId(row.id), text(row.badge), text(row.title) ?? 'Unnamed'),
+    offers: jobOffers(safeId(row.id), text(row.badge), row.isShared === true, text(row.title) ?? 'Unnamed'),
     facts: texts(row.facts).map(fact => (id && fact === requesterAndId ? id : fact))
   })
 }
@@ -362,11 +361,14 @@ export function parseFleet(json: unknown): Fleet | null {
   if (!isAnswer(json))
     return null
   const rows = objects(json.rows)
+  // Only the jobs that share another's run name it.
+  const shared = new Set(rows.flatMap(row => (isObject(row.job) && text(row.job.shares)) || []))
+  const withShared = (row: Json) => (shared.has(text(row.id) ?? '') ? { ...row, isShared: true } : row)
   const ofKind = (kind: string) => rows.filter(row => row.kind === kind)
   const machines = ofKind('machine')
-  const running = ofKind('job')
-  const queued = ofKind('queue')
-  const log = objects(json.log).sort((first, second) => (number(second.at) ?? 0) - (number(first.at) ?? 0))
+  const running = ofKind('job').map(withShared)
+  const queued = ofKind('queue').map(withShared)
+  const log = objects(json.log).map(withShared).sort((first, second) => (number(second.at) ?? 0) - (number(first.at) ?? 0))
   const failed = log.filter(isFailure).slice(0, MAX_FAILED)
   const fleet = {
     summary: text(json.summary),

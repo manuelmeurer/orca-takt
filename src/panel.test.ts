@@ -636,8 +636,7 @@ test('a job opens apart in the failures and in the history, sharing its log', as
   await pause(130)
   assert.equal(page.activeElement, row)
 
-  const everything = (element: StubElement): StubElement[] => [element, ...element.children.flatMap(everything)]
-  const ids = everything(page.body).flatMap(element => element.id || [])
+  const ids = page.body.everything().flatMap(element => element.id || [])
   assert.ok(ids.includes('log-history-shared-1#0'))
   assert.deepEqual(ids.filter((id, index) => ids.indexOf(id) !== index), [])
 

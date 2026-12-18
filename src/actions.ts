@@ -9,12 +9,13 @@ type Options = {
   readAccounts: () => Promise<Snapshot<Accounts>>
 }
 
-export type Actions = ReturnType<typeof createActions>
+/** Another panel may still ask how one of these ended. */
+const MAX_KEPT = 5
 
 /** Runs one action at a time, also after the panel that started it closed. */
 export function createActions({ takt, readFleet, readAccounts }: Options) {
-  let current: ActionState | null = null
-  let lastId = 0
+  const states: ActionState[] = []
+  let seenId: unknown
 
   const end = (kind: Outcome['kind'], message?: string): Outcome =>
     message === undefined ? { kind, endedAt: Date.now() } : { kind, message, endedAt: Date.now() }
@@ -47,16 +48,23 @@ export function createActions({ takt, readFleet, readAccounts }: Options) {
 
   return {
     async start(input: unknown): Promise<ActionState | Outcome> {
-      const readings = await Promise.all([takt.fleet({ cached: true }), takt.accounts({ cached: true })])
-      const offer = readings.map(({ data }) => offered(data, input)).find(Boolean)
+      const ofAccounts = typeof input === 'object' && input !== null && viewOf(input as Action) === 'accounts'
+      const cached = await (ofAccounts ? takt.accounts({ cached: true }) : takt.fleet({ cached: true }))
+      // A worker that was just started has read nothing yet, while the panel still shows its offers.
+      const { data, problem } = cached.data ? cached : await (ofAccounts ? readAccounts() : readFleet())
+      if (!data && problem)
+        return end('unread', problem.message)
+      const offer = offered(data, input)
       if (!offer)
         return end('changed')
-      if (current && !current.outcome)
+      const last = states.at(-1)
+      if (last && !last.outcome)
         return end('busy')
       // Later than any before, also those of a worker that ran before this one.
-      lastId = Math.max(lastId + 1, Date.now())
-      const state: ActionState = { ...offer, id: lastId, startedAt: Date.now() }
-      current = state
+      const id = Math.max((last?.id ?? 0) + 1, Date.now())
+      const state: ActionState = { ...offer, id, startedAt: Date.now() }
+      states.push(state)
+      states.splice(0, states.length - MAX_KEPT)
       void run(offer.action)
         .catch(() => end('unknown'))
         .then(outcome => {
@@ -65,10 +73,11 @@ export function createActions({ takt, readFleet, readAccounts }: Options) {
       return { ...state }
     },
 
-    state(seen?: unknown): ActionState | null {
-      if (current?.outcome && current.id === seen)
-        current = null
-      return current && { ...current }
+    state({ id, seen }: { id?: unknown; seen?: unknown } = {}): ActionState | null {
+      seenId = seen ?? seenId
+      const state = id === undefined ? states.at(-1) : states.find(state => state.id === id)
+      const isOld = id === undefined && state?.outcome !== undefined && state.id === seenId
+      return state && !isOld ? { ...state } : null
     }
   }
 }

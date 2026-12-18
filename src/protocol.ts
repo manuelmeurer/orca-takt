@@ -2,6 +2,8 @@
 
 /** Rows of recent failures, also while those of other projects are hidden. */
 export const SHOWN_FAILURES = 5
+/** How long names of projects, machines and the like may get. */
+export const MAX_LABEL = 40
 
 export type Meter = {
   name: string
@@ -15,8 +17,10 @@ export type Meter = {
 /** One change the plugin can make, with everything its confirmation told: if that changes, it is another action.
  * src/takt.ts has the command of each. */
 export type Action =
-  | { name: 'cancel'; job: string; isRunning: boolean }
-  | { name: 'wake' | 'sleep'; machine: string }
+  /** `isShared`: another job waits for the result of this one's run. */
+  | { name: 'cancel'; job: string; isRunning: boolean; isShared: boolean }
+  /** `hasCommand`: Takt runs a command of the owner's for it. */
+  | { name: 'wake' | 'sleep'; machine: string; hasCommand: boolean }
   | { name: 'jobs'; machine: string; on: boolean; isBusy: boolean }
   | { name: 'autoSleep' | 'interactive'; machine: string; on: boolean }
   /** `impact`: what Takt says that switching does. */
@@ -199,7 +203,7 @@ declare module 'orca' {
     log: { input: { id: string }; output: LogAnswer }
     /** Starts an action and answers at once. With an `outcome`, nothing was tried. */
     act: { input: Action; output: ActionState | Outcome }
-    /** The running action or the last one, until the panel has `seen` how it ended. */
-    action: { input: { seen: number } | undefined; output: ActionState | null }
+    /** The action of that `id`. Without one, the running or last one, until a panel has `seen` how it ended. */
+    action: { input: { id?: number; seen?: number } | undefined; output: ActionState | null }
   }
 }

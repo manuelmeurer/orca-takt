@@ -67,12 +67,13 @@ export function wordsFor(action: Action, target: string): Words {
   }
 }
 
-export function cancelConsequences({ machine, project, requestedBy }: Job, id: string, isRunning: boolean): string[] {
+export function cancelConsequences({ machine, project, requestedBy }: Job, { job: id, isRunning, isShared }: Extract<Action, { name: 'cancel' }>): string[] {
   return [
     join(project, requestedBy && `requested by ${requestedBy}`, id),
     isRunning
       ? `It is stopped${machine ? ` on ${machine}` : ''} and does not start again by itself. What it did so far may be lost.`
-      : 'It leaves the queue and never runs.'
+      : 'It leaves the queue and never runs.',
+    isShared ? 'Another job shares its run. Takt then runs that one on its own.' : ''
   ]
 }
 
@@ -89,7 +90,7 @@ export function machineConsequences(action: Action, { settings, badge }: Machine
     case 'sleep':
       return [
         hasPowerCommands ? 'Takt runs the sleep command that is set for it.' : 'Everything on it pauses, also what Takt did not start.',
-        'It takes no jobs until it is woken.',
+        'It takes no jobs until it is awake again. Takt may wake it when a queued job needs it.',
         // Takt does not say which machine this is, unless it is the coordinator's, which never sleeps.
         isAdmin ? '' : 'If it is the computer you are using now, that goes to sleep.'
       ]
@@ -104,7 +105,11 @@ export function machineConsequences(action: Action, { settings, badge }: Machine
       ]
     case 'autoSleep':
       return action.on
-        ? [`Takt puts it to sleep after ${sleepAfter ? duration(sleepAfter * 1_000) : 'a while'} without jobs, and wakes it when a job needs it.`]
+        ? [
+            `Takt puts it to sleep after ${sleepAfter ? duration(sleepAfter * 1_000) : 'a while'} without jobs, and wakes it when a job needs it.`,
+            'If its last job ended longer ago than that, it goes to sleep at once.',
+            hasPowerCommands ? '' : 'Everything on it then pauses, also what Takt did not start.'
+          ]
         : ['Takt no longer puts it to sleep by itself.']
     case 'interactive': {
       const kept = [keepCores && `${keepCores} ${keepCores === 1 ? 'core' : 'cores'}`, keepMemory && `${memory(keepMemory)} of memory`]
@@ -126,7 +131,7 @@ export function accountConsequences(action: Action, accounts: Account[]): string
     const isAuto = accounts.some(({ offers }) =>
       offers?.some(({ action: other }) => other.name === 'autoSwitch' && other.provider === action.provider && !other.on)
     )
-    return [action.impact, isAuto ? 'Automatic switching is on, so Takt may select another one later.' : '']
+    return [action.impact, isAuto ? 'Automatic switching is on, so Takt may select another one later, or at once if this one is used up.' : '']
   }
   if (action.name !== 'autoSwitch')
     return []
@@ -150,7 +155,7 @@ export function outcomeWords({ action, target }: Pick<ActionState, 'action' | 't
     case 'unread':
       return { tone: 'warning', title: notDone, details: ['Takt could not be read just before.', message ?? '', NOT_TRIED] }
     case 'busy':
-      return { tone: 'warning', title: notDone, details: ['Another action is still running.', NOT_TRIED] }
+      return { tone: 'warning', title: notDone, details: ['Another change is still running.', NOT_TRIED] }
     case 'refused':
       return { tone: 'danger', title: notDone, details: [message ?? 'Takt did not say why.'] }
     case 'unknown':

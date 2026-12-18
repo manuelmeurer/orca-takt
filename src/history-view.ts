@@ -8,7 +8,7 @@ import { hiddenNote, inScope, projectToggle, type Scope } from './this-project'
 const SEARCH_ID = 'history-search'
 
 /** What the person is looking for, until the panel closes. */
-export type HistoryFilter = { search: string; isFailedOnly: boolean }
+type HistoryFilter = { search: string; isFailedOnly: boolean }
 
 function fold(text: string): string {
   return text.normalize().toLowerCase()

@@ -24,7 +24,7 @@ export const DEFAULTS = {
   noticeMs: 2_500,
   armMs: 600,
   questionMs: MINUTE,
-  actionMs: 1_000,
+  pollMs: 1_000,
   /** Above the 6 minutes the worker gives an action, and its readings before and after. */
   giveUpMs: 8 * MINUTE,
   doneMs: 8_000
@@ -87,9 +87,8 @@ export function start(overrides: Partial<typeof DEFAULTS> = {}): { stop(): void 
     copier: createCopier({ noticeMs, onChange: render }),
     controls: createControls({
       ...options,
-      pollMs: options.actionMs,
       act: action => orca.plugin.request('act', action, { timeoutMs }),
-      state: seen => orca.plugin.request('action', seen === undefined ? undefined : { seen }, { timeoutMs }),
+      state: input => orca.plugin.request('action', input, { timeoutMs }),
       onSettled() {
         fleet.refresh()
         accounts.refresh()

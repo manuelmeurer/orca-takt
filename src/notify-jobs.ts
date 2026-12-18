@@ -1,10 +1,10 @@
 // What notifications need of a fleet reading: every job in it, where the panel gets groups and cut lists.
-import { amount, isFailure, isObject, label, objects, text } from './parse'
+import { amount, isFailure, isObject, label, objects, text, type Json } from './parse'
 
 /** Of a name, as several must fit into a notification. */
 const MAX_NAME = 60
 
-export type WatchedJob = { id: string; name: string; project?: string }
+type WatchedJob = { id: string; name: string; project?: string }
 export type FailedJob = WatchedJob & { isLost: boolean; endedAt?: number }
 export type QueuedJob = WatchedJob & {
   createdAt?: number
@@ -17,8 +17,6 @@ export type Jobs = {
   /** Those that run, or share another job's run. */
   notWaiting: { id: string; requeues: number }[]
 }
-
-type Json = Record<string, unknown>
 
 export function parseJobs(json: unknown): Jobs {
   const { rows, log } = isObject(json) ? json : {}

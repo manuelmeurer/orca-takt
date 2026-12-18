@@ -811,6 +811,7 @@ pre {
 
 .settings li {
   display: grid;
+  /* The button is as wide for "Turn on" as for "Turn off". */
   grid-template-columns: minmax(0, 1fr) auto 5.5em;
   gap: 8px;
   align-items: center;
@@ -821,7 +822,6 @@ pre {
   font-size: 11px;
 }
 
-/* As wide for "Turn on" as for "Turn off". */
 .settings li button {
   font-size: 11px;
 }

@@ -11,7 +11,7 @@ export const accounts: Snapshot<Accounts> = { data: parseAccounts(demoAccounts),
 export const nothing = { data: null, fetchedAt: null, problem: null }
 
 // A twentieth of the real ones.
-const TIMES = { fleetMs: 100, accountsMs: 500, hiddenMs: 300, tickMs: 10, graceMs: 40, noticeMs: 60, armMs: 30, questionMs: 400, actionMs: 20, giveUpMs: 250, doneMs: 100 }
+const TIMES = { fleetMs: 100, accountsMs: 500, hiddenMs: 300, tickMs: 10, graceMs: 40, noticeMs: 60, armMs: 30, questionMs: 400, pollMs: 20, giveUpMs: 250, doneMs: 100 }
 
 let stop: (() => void) | undefined
 
@@ -131,7 +131,7 @@ export async function show(answers: Answers = {}, { stored = new Map<string, str
     focus.change()
     await pause(5)
   }
-  const press = (key: string) => page.emit('keydown', { key, preventDefault: () => {} })
+  const pressKey = (key: string) => page.emit('keydown', { key, preventDefault: () => {} })
   const focused = () => page.activeElement.id
-  return { page, state, acts, seen, press, focused, stored, focusOn, elements, text, find, toggle, open, labels, count, change }
+  return { page, state, acts, seen, pressKey, focused, stored, focusOn, elements, text, find, toggle, open, labels, count, change }
 }

@@ -110,7 +110,7 @@ export function start(
   orca.panels.handle('accounts', input => (input?.cached ? takt.accounts(input) : refreshAccounts()))
   orca.panels.handle('log', input => takt.log(input?.id))
   orca.panels.handle('act', input => actions.start(input))
-  orca.panels.handle('action', input => actions.state(input?.seen))
+  orca.panels.handle('action', input => actions.state(input))
   orca.panels.handle('project', createProjectReader(orca))
   orca.commands.register('open', async () => {
     try {
