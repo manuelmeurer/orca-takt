@@ -17,16 +17,18 @@ A machine that Takt has history for opens by itself when it runs a job, and stay
 
 ## Actions
 
+![Two panels that ask whether to cancel a job and whether to switch accounts, each saying what happens](images/actions.png)
+
 Open a row to see what can be done with it. The panel shows only what Takt says is possible, and asks before each change, at its lower edge.
 
 - **A running or queued job:** cancel it, in the Fleet or History view. It does not start again by itself.
-- **A machine:** wake it, or put it to sleep while no job runs on it. Under its "Settings", turn these on or off:
+- **A machine:** wake it. Under its "Settings", put it to sleep while no job runs on it, or turn these on or off:
   - Run jobs. Turning it off stops the jobs running there and sends them back to the queue, where they start over.
   - Automatic sleep: Takt puts it to sleep when it is idle, and wakes it when a job needs it.
   - Interactive mode: Takt keeps cores and memory free for the person using it, and gives its jobs the lowest priority.
-- **An account:** switch to it, or turn automatic switching on or off. This shows only with several profiles of one provider, and the question includes what Takt says about running sessions.
+- **An account:** switch to it, or turn automatic switching on or off. This shows only with several accounts of one provider, and the question includes what Takt says about running sessions.
 
-Takt lets only the coordinator's machine change the settings of all machines, so elsewhere the panel shows them without buttons. Waking and sleeping also work from other machines, unless Takt's "Submit jobs" setting is off for the one Orca runs on.
+Takt lets only the coordinator's machine change the settings of all machines, so elsewhere the panel shows them without buttons. Waking and sleeping also work from other machines, unless Takt's "Submit jobs" setting is off for the one Orca runs on. With that off, it can cancel only its own jobs.
 
 A question disappears after a minute, when you leave its view, and when the job, machine or account it is about changes. Right before a change, the plugin asks Takt again and stops if the change is no longer possible or no longer what you confirmed. One change runs at a time, also while the panel is closed. The plugin never repeats one by itself. If Takt gives no clear answer, the panel says that it is not clear whether it worked: check before you try again.
 
@@ -69,7 +71,7 @@ https://github.com/manuelmeurer/orca-takt.git
 
 The plugin has a worker, which Orca runs outside its sandbox with **your user account's full access**. Orca keeps it running while the plugin is enabled, because of the status bar item. It starts only these programs, without a shell. To look:
 
-- `takt panel --json fleet` and `takt panel --json accounts`, the second only while the Accounts view is showing or its notification is on
+- `takt panel --json fleet` and `takt panel --json accounts`, the second only while the Accounts view is showing or its notification is on, and around a change of accounts
 - `takt logs <job ID>`, for a finished job whose row is open, and only if it is in the latest reading
 - `orca plugin list --json` and `orca plugin open <this plugin>`, when you press the status bar item or run the "Show Takt panel" command
 
@@ -84,7 +86,7 @@ The worker builds these commands itself, from names in Takt's latest answer, and
 
 Reading accounts is not always passive on Takt's side. Every few minutes Takt itself starts `codex` and `agy` to ask for current usage, and if you turned on Takt's automatic account switching, a reading can trigger a switch. An account change reads them right before and after it. Otherwise, with the panel closed, the plugin reads accounts only while you have its notification for limits turned on, about every 10 minutes.
 
-Logs can hold secrets. A log is read only once its row is open: when you expand it, or when a job fails whose row, or whose earlier failure's row, you left open. The plugin keeps at most the last 200 lines, each cut after 1,000 characters, in the panel's memory, until you close the row, the job leaves the list or is filtered out, or the panel closes. It never writes logs to disk or to the plugin's own log. "Copy log" puts the shown lines on the clipboard, without starting a program.
+Logs can hold secrets. A log is read only once its row is open: when you expand it, or when a job ends whose row, or whose earlier failure's row, you left open. The plugin keeps at most the last 200 lines, each cut after 1,000 characters, in the panel's memory, until you close the row, the job leaves the list or is filtered out, or the panel closes. It never writes logs to disk or to the plugin's own log. "Copy log" puts the shown lines on the clipboard, without starting a program.
 
 It asks Orca for these capabilities:
 

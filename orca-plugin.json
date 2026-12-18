@@ -3,7 +3,7 @@
   "id": "takt-sidebar",
   "name": "Sidebar for Takt",
   "version": "0.1.0",
-  "description": "Unofficial. Shows Takt's machines, jobs, queue and agent account usage in the sidebar, and job counts in the status bar.",
+  "description": "Unofficial. Shows Takt's machines, jobs, queue and agent account usage in the sidebar, and job counts in the status bar. Cancels jobs, wakes machines and switches accounts, each after you confirm.",
   "license": "MIT",
   "repository": "https://github.com/manuelmeurer/orca-takt",
   "icon": "images/icon.png",
@@ -28,6 +28,16 @@
       "path": "images/queue.png",
       "alt": "Four queued jobs with the reason each waits and three recent failures; beside it, a notice that the coordinator can't be reached, above 2 minute old data",
       "caption": "Why jobs wait, what failed, and how old the data is"
+    },
+    {
+      "path": "images/history.png",
+      "alt": "Recent jobs with search and filters, those of the current project highlighted; beside it, a job that failed three times, with the end of its log",
+      "caption": "Recent jobs, and why one failed"
+    },
+    {
+      "path": "images/actions.png",
+      "alt": "Questions at the lower edge of two panels: whether to cancel a running job, and whether to switch to another account, each with what it does",
+      "caption": "Changes ask first, and say what they do"
     }
   ],
   "engines": {
