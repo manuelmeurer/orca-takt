@@ -1,6 +1,8 @@
 import { accountsView } from './accounts-view'
+import { createCopier } from './copy'
 import { draw, view, type Child, type View } from './dom'
 import { fleetView } from './fleet-view'
+import { createLogs } from './logs'
 import { polled } from './parts'
 import { createPoll, type Poll } from './poll'
 
@@ -12,7 +14,9 @@ export const DEFAULTS = {
   hiddenMs: 15_000,
   graceMs: 500,
   /** Longer than the worker gives Takt. */
-  timeoutMs: 15_000
+  timeoutMs: 15_000,
+  /** How long the panel says that a copy worked. */
+  noticeMs: 2_500
 }
 const STORED_VIEW = 'view'
 const TABS = [
@@ -38,7 +42,7 @@ function liveDot({ snapshot, old }: Poll<unknown>): View {
 
 /** Orca closes the page when the panel is hidden, and loads it again when it is shown. */
 export function start(overrides: Partial<typeof DEFAULTS> = {}): { stop(): void } {
-  const { fleetMs, accountsMs, hiddenMs, tickMs, graceMs, timeoutMs } = { ...DEFAULTS, ...overrides }
+  const { fleetMs, accountsMs, hiddenMs, tickMs, graceMs, timeoutMs, noticeMs } = { ...DEFAULTS, ...overrides }
   let selected = storedView()
   let isStopped = false
 
@@ -60,6 +64,15 @@ export function start(overrides: Partial<typeof DEFAULTS> = {}): { stop(): void 
     request: cached => orca.plugin.request('accounts', { cached }, { timeoutMs }),
     isSelected: () => selected === 'accounts'
   })
+
+  const tools = {
+    logs: createLogs({
+      request: id => orca.plugin.request('log', { id }, { timeoutMs }),
+      onChange: render
+    }),
+    copier: createCopier({ noticeMs, onChange: render }),
+    redraw: render
+  }
 
   function tick(): void {
     void fleet.tick()
@@ -115,7 +128,7 @@ export function start(overrides: Partial<typeof DEFAULTS> = {}): { stop(): void 
         view('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Takt views' }, ...tabs),
         liveDot(selected === 'fleet' ? fleet : accounts)
       ),
-      tabPanel('fleet', polled(fleet, fleetView)),
+      tabPanel('fleet', polled(fleet, data => fleetView(data, tools))),
       tabPanel('accounts', polled(accounts, accountsView))
     ])
   }

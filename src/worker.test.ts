@@ -13,7 +13,7 @@ let mounted: TestWorker | undefined
 afterEach(() => mounted?.deactivate())
 
 async function mount(options: { open?: () => Promise<void>; backgroundMs?: number; slowMs?: number } = {}) {
-  const state = { fleet: good, reads: 0, delay: Promise.resolve() }
+  const state = { fleet: good, reads: 0, delay: Promise.resolve(), logIds: [] as unknown[] }
   const takt = {
     fleet: async ({ cached }: ReadOptions = {}) => {
       if (cached)
@@ -22,7 +22,11 @@ async function mount(options: { open?: () => Promise<void>; backgroundMs?: numbe
       await state.delay
       return state.fleet
     },
-    accounts: async () => ({ data: parseAccounts(demoAccounts), fetchedAt: 1, problem: null })
+    accounts: async () => ({ data: parseAccounts(demoAccounts), fetchedAt: 1, problem: null }),
+    log: async (id: unknown) => {
+      state.logIds.push(id)
+      return { text: 'a secret', isCut: false }
+    }
   }
   const worker = await mountWorker({
     default: (orca: OrcaWorkerApi) =>
@@ -63,6 +67,14 @@ test('answers a cached request without reading Takt', async () => {
   const { reads } = state
   assert.deepEqual(await worker.request('fleet', { cached: true }), good)
   assert.equal(state.reads, reads)
+  await finish()
+})
+
+test('answers with a log, and writes none of it to its own', async () => {
+  const { worker, state, finish } = await mount()
+  assert.deepEqual(await worker.request('log', { id: 'build-17' }), { text: 'a secret', isCut: false })
+  assert.deepEqual(state.logIds, ['build-17'])
+  assert.deepEqual(worker.logs, [])
   await finish()
 })
 

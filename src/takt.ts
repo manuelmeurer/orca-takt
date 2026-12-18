@@ -1,6 +1,7 @@
+import { logEnd } from './log-text'
 import { parseAccounts, parseFleet } from './parse'
-import type { Accounts, Fleet, Problem, ReadOptions, Snapshot } from './protocol'
-import { run, type RunOptions, type RunResult } from './run'
+import type { Accounts, Fleet, LogAnswer, Problem, ReadOptions, Snapshot } from './protocol'
+import { run, runTail, type RunOptions, type RunResult } from './run'
 
 // Orca started from the Finder may not have Homebrew on its PATH.
 const DEFAULTS: RunOptions = {
@@ -11,12 +12,19 @@ const DEFAULTS: RunOptions = {
   maxBytes: 4 * 1024 * 1024
 }
 
+/** Of a log: enough for its last lines, also when progress bars fill it. */
+const MAX_LOG_BYTES = 512 * 1024
+/** How takt says that it has no such job. */
+const NOT_FOUND = 3
+
 export type Takt = {
   fleet(options?: ReadOptions): Promise<Snapshot<Fleet>>
   accounts(options?: ReadOptions): Promise<Snapshot<Accounts>>
+  /** Only of a failure in the last fleet reading. `id` comes from the panel and may be anything. */
+  log(id: unknown): Promise<LogAnswer>
 }
 
-function problemOf({ error, stderr }: RunResult): Problem | null {
+function problemOf({ error, stderr }: Pick<RunResult, 'error' | 'stderr'>): Problem | null {
   if (!error)
     return null
   // Checked first: Node also marks a process it stopped for its output as killed.
@@ -73,5 +81,24 @@ export function createTakt(overrides: Partial<RunOptions> = {}): Takt {
     }
   }
 
-  return { fleet: reader('fleet', parseFleet), accounts: reader('accounts', parseAccounts) }
+  const fleet = reader('fleet', parseFleet)
+
+  async function log(id: unknown): Promise<LogAnswer> {
+    const { data, problem: unread } = await fleet({ cached: true })
+    // Just after the worker started: the panel may still list failures from before.
+    if (!data)
+      return { problem: unread ?? { kind: 'timeout', message: 'Its jobs have not been read yet.' } }
+    const failure = data.failures.find(job => job.id !== undefined && job.id === id)
+    if (!failure?.id)
+      return { problem: { kind: 'gone' } }
+    const result = await runTail(['logs', failure.id], { ...options, maxBytes: MAX_LOG_BYTES })
+    if (!result)
+      return { problem: { kind: 'missing' } }
+    if (result.error?.code === NOT_FOUND)
+      return { problem: { kind: 'gone' } }
+    const problem = problemOf(result)
+    return problem ? { problem } : logEnd(result.bytes, result.isCut)
+  }
+
+  return { fleet, accounts: reader('accounts', parseAccounts), log }
 }

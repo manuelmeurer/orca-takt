@@ -86,6 +86,7 @@ export function start(
 
   orca.panels.handle('fleet', input => (input?.cached ? takt.fleet(input) : refreshFleet()))
   orca.panels.handle('accounts', input => takt.accounts(input))
+  orca.panels.handle('log', input => takt.log(input?.id))
   orca.commands.register('open', async () => {
     try {
       await open()

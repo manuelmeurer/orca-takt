@@ -4,14 +4,14 @@ import { StubDocument, type StubElement } from './dom-stub'
 import { ago, memory } from './format'
 import { DEFAULTS, start } from './panel'
 import { parseAccounts, parseFleet } from './parse'
-import type { Accounts, Fleet, ReadOptions, Snapshot } from './protocol'
+import type { Accounts, Fleet, LogAnswer, ReadOptions, Snapshot } from './protocol'
 
 const fleet: Snapshot<Fleet> = { data: parseFleet(demoFleet), fetchedAt: 1, problem: null }
 const accounts: Snapshot<Accounts> = { data: parseAccounts(demoAccounts), fetchedAt: 1, problem: null }
 const nothing = { data: null, fetchedAt: null, problem: null }
 
 // A twentieth of the real ones.
-const TIMES = { fleetMs: 100, accountsMs: 500, hiddenMs: 300, tickMs: 10, graceMs: 40 }
+const TIMES = { fleetMs: 100, accountsMs: 500, hiddenMs: 300, tickMs: 10, graceMs: 40, noticeMs: 60 }
 
 let stop: (() => void) | undefined
 
@@ -34,12 +34,17 @@ async function show(answers: Answers = {}, { stored = new Map<string, string>(),
     cached: nothing as Snapshot<Fleet>,
     ...answers,
     broken: false,
+    log: async (id: string): Promise<LogAnswer> => ({ text: `log of ${id}`, isCut: false }),
     delay: async () => {}
   }
   const requests: string[] = []
   const page = new StubDocument()
   page.hidden = hidden
-  const request = async (name: 'fleet' | 'accounts', { cached }: ReadOptions) => {
+  const request = async (name: 'fleet' | 'accounts' | 'log', { cached, id }: ReadOptions & { id?: string }) => {
+    if (name === 'log') {
+      requests.push(`log ${id}`)
+      return state.log(id ?? '')
+    }
     if (cached)
       return name === 'fleet' ? state.cached : nothing
     requests.push(name)
@@ -83,7 +88,11 @@ async function show(answers: Answers = {}, { stored = new Map<string, string>(),
   }
   const labels = () => elements().flatMap(element => element.getAttribute('aria-label') ?? [])
   const count = (name: string) => requests.filter(request => request === name).length
-  return { page, state, stored, elements, text, find, toggle, open, labels, count }
+  const change = async (json: object) => {
+    state.fleet = { ...fleet, data: parseFleet(json) }
+    await pause(130)
+  }
+  return { page, state, stored, elements, text, find, toggle, open, labels, count, change }
 }
 
 test('refreshes as often as documented', () => {
@@ -176,12 +185,8 @@ test('keeps open rows, focus and elements through refreshes, also when rows move
 })
 
 test('keeps a job open and focused when it starts, and when it fails', async () => {
-  const { page, state, find, toggle } = await show()
+  const { page, find, toggle, change } = await show()
   const job = { id: 'moving', title: 'Moving job', facts: ['moving'] }
-  const change = async (json: object) => {
-    state.fleet = { ...fleet, data: parseFleet(json) }
-    await pause(130)
-  }
   const machine = { kind: 'machine', title: 'atlas' }
   await change({ rows: [machine, { ...job, kind: 'queue' }] })
   toggle('Moving job')
@@ -387,6 +392,181 @@ test('says when a job failed, not how long it ran', async () => {
   const row = find('summary', 'Package app').textContent
   assert.ok(row.includes('failed 5m ago · mini'))
   assert.ok(!row.includes('3m00s'))
+})
+
+/** Each test has its own titles, as rows that an earlier one opened are still open. */
+function failing(title: string, id: string, minutesAgo: number, badge = 'failed') {
+  return { id, title, badge, machine: 'mini', job: { project: 'studio' }, at: Date.now() - minutesAgo * 60_000 - 1_000 }
+}
+
+const answerWith = (...log: object[]) => ({ fleet: { ...fleet, data: parseFleet({ rows: [], log }) } })
+
+test('loads a log when its row is opened, and only once', async () => {
+  const { toggle, text, labels, count } = await show(answerWith(failing('Once', 'once-1', 5)))
+  await pause(110)
+  assert.equal(count('log once-1'), 0)
+  toggle('Once')
+  assert.ok(text().includes('Loading the log…'))
+  await pause(5)
+  assert.ok(text().includes('log of once-1'))
+  assert.ok(labels().includes('End of the log of Once'))
+  toggle('Once')
+  toggle('Once')
+  await pause(250)
+  assert.ok(count('fleet') >= 3)
+  assert.equal(count('log once-1'), 1)
+})
+
+test('keeps the same log element through refreshes, which keeps its scroll position', async () => {
+  const { toggle, find, count } = await show(answerWith(failing('Scrolled', 'scrolled-1', 5)))
+  toggle('Scrolled')
+  await pause(5)
+  const log = find('pre', 'log of scrolled-1')
+  const before = count('fleet')
+  await pause(130)
+  assert.ok(count('fleet') > before)
+  assert.equal(find('pre', 'log of scrolled-1'), log)
+})
+
+test('explains a log that is empty, gone, cut or unreadable', async () => {
+  const { state, toggle, text } = await show(answerWith(failing('Odd', 'odd-1', 5)))
+  const cases: [LogAnswer, string][] = [
+    [{ problem: { kind: 'gone' } }, 'This log is gone'],
+    [{ problem: { kind: 'timeout' } }, 'Could not load the log. Takt did not answer in time.'],
+    [{ problem: { kind: 'failed', message: 'the reason' } }, 'the reason']
+  ]
+  for (const [answer, expected] of cases) {
+    state.log = async () => answer
+    toggle('Odd')
+    await pause(5)
+    assert.ok(text().includes(expected), expected)
+    toggle('Odd')
+  }
+  state.log = async () => ({ text: '', isCut: false })
+  toggle('Odd')
+  await pause(5)
+  assert.ok(text().includes('This log is empty'))
+
+  const cut = await show(answerWith(failing('Cut', 'cut-1', 5)))
+  cut.state.log = async () => ({ text: 'last line', isCut: true })
+  cut.toggle('Cut')
+  await pause(5)
+  assert.ok(cut.text().includes('Earlier lines are left out'))
+})
+
+test('tries a failed or empty log again when its row is reopened, not on each refresh', async () => {
+  const unreadable = async (): Promise<LogAnswer> => {
+    throw new Error('worker stopped')
+  }
+  const cases = [
+    [unreadable, 'worker is not answering'],
+    [async (): Promise<LogAnswer> => ({ text: '', isCut: false }), 'This log is empty']
+  ] as const
+  for (const [first, expected] of cases) {
+    const { state, toggle, text, count } = await show(answerWith(failing('Retried', 'retried-1', 5)))
+    const { log } = state
+    state.log = first
+    toggle('Retried')
+    await pause(250)
+    assert.ok(text().includes(expected))
+    assert.equal(count('log retried-1'), 1)
+    state.log = log
+    toggle('Retried')
+    toggle('Retried')
+    await pause(5)
+    assert.ok(text().includes('log of retried-1'))
+    assert.equal(count('log retried-1'), 2)
+    toggle('Retried')
+  }
+})
+
+test('words repeated failures, also when some were lost', async () => {
+  const { find, toggle, text } = await show(
+    answerWith(
+      failing('Twice', 'twice-2', 18),
+      failing('Twice', 'twice-1', 50),
+      failing('Mixed', 'mixed-3', 20, 'lost'),
+      failing('Mixed', 'mixed-2', 30),
+      failing('Mixed', 'mixed-1', 40)
+    )
+  )
+  assert.ok(find('summary', 'Twice').textContent.includes('failed 2× · 18m ago · mini'))
+  assert.ok(find('summary', 'Mixed').textContent.includes('lost 1×, failed 2× · 20m ago · mini'))
+  toggle('Mixed')
+  assert.ok(text().includes('lost · ended 20m ago'))
+  assert.ok(text().includes('Before that: failed 30m ago, failed 40m ago'))
+})
+
+test('a newer failure joins an open row, which shows its log and keeps the focus', async () => {
+  const first = failing('Joined', 'joined-1', 5)
+  const { page, state, find, toggle, text, count, change } = await show(answerWith(first))
+  toggle('Joined')
+  await pause(5)
+  const summary = find('summary', 'Joined')
+  summary.focus()
+  let answer = () => {}
+  state.log = id => new Promise(resolve => {
+    answer = () => resolve({ text: `log of ${id}`, isCut: false })
+  })
+  await change({ rows: [], log: [first, failing('Joined', 'joined-2', 0)] })
+  assert.equal(page.activeElement, summary)
+  assert.equal(summary.parent?.open, true)
+  assert.ok(summary.textContent.includes('failed 2× · just now'))
+  assert.ok(!text().includes('log of joined-1'))
+  answer()
+  await pause(5)
+  assert.ok(text().includes('log of joined-2'))
+  assert.deepEqual([count('log joined-1'), count('log joined-2')], [1, 1])
+
+  const region = page.body.visible().find(element => element.getAttribute('role') === 'region')
+  region?.focus()
+  await change({ rows: [], log: [first, failing('Joined', 'joined-3', 0)] })
+  assert.notEqual(page.activeElement, region)
+  assert.equal(page.activeElement.getAttribute('aria-label'), 'End of the log of Joined')
+})
+
+test('a job that fails while its row is open opens the row with its earlier failures', async () => {
+  const before = failing('Again', 'again-1', 9)
+  const { find, toggle, text, change, page } = await show(answerWith(before))
+  const job = { ...failing('Again', 'again-2', 0), badge: 'running', kind: 'job' }
+  await change({ rows: [job], log: [before] })
+  const row = page.body.visible().find(element => element.id === 'job-again-2#0')?.parent as StubElement
+  row.setAttribute('open', '')
+  row.ontoggle?.({ currentTarget: row })
+  find('summary', 'Again').focus()
+  await change({ rows: [], log: [before, { ...job, badge: 'failed' }] })
+  assert.equal(page.activeElement, find('summary', 'failed 2×'))
+  assert.ok(text().includes('log of again-2'))
+  toggle('Again')
+  await pause(110)
+  assert.equal(find('summary', 'Again').parent?.open, false)
+})
+
+test('copies the log and the job ID, and says whether it worked', async () => {
+  const { page, state, find, toggle, text, stored } = await show(answerWith(failing('Copied job', 'copied-1', 5)))
+  let answer = () => {}
+  state.log = () => new Promise(resolve => {
+    answer = () => resolve({ text: 'first\nsecond', isCut: false })
+  })
+  toggle('Copied job')
+  const lines = () => text().split('\n')
+  find('button', 'Copy log').onclick?.()
+  assert.equal(page.clipboard, '')
+  answer()
+  await pause(5)
+  find('button', 'Copy log').onclick?.()
+  assert.equal(page.clipboard, 'first\nsecond')
+  assert.ok(lines().includes('Copied'))
+  await pause(80)
+  assert.ok(!lines().includes('Copied'))
+  find('button', 'Copy job ID').onclick?.()
+  assert.equal(page.clipboard, 'copied-1')
+
+  page.refusesCopy = true
+  find('button', 'Copy log').onclick?.()
+  assert.equal(page.clipboard, 'copied-1')
+  assert.ok(lines().includes('Could not copy') && !lines().includes('Copied'))
+  assert.deepEqual([...stored], [])
 })
 
 test('words how long ago something was', () => {

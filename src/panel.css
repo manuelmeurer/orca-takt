@@ -672,6 +672,73 @@ small {
   overflow-wrap: anywhere;
 }
 
+.log {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin-top: 5px;
+}
+
+/* Reversed, so that it starts scrolled to its end. */
+.output {
+  display: flex;
+  flex-direction: column-reverse;
+  max-height: 220px;
+  padding: 6px 8px;
+  overflow: hidden auto;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--background);
+  scrollbar-width: thin;
+}
+
+/* The notes' order is that of the page, not reversed. */
+.output:not(:has(pre)) {
+  flex-direction: column;
+}
+
+.output .warning-text {
+  margin: 0;
+}
+
+pre {
+  color: var(--text);
+  font: 10.5px/1.45 var(--mono);
+  overflow-wrap: anywhere;
+  tab-size: 4;
+  white-space: pre-wrap;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  align-items: center;
+}
+
+.actions button {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--track);
+  color: var(--text);
+  font: inherit;
+}
+
+.actions button:hover {
+  border-color: var(--muted);
+}
+
+.actions [aria-disabled] {
+  border-color: var(--line);
+  color: var(--muted);
+  opacity: 0.6;
+}
+
+.result {
+  color: var(--tone);
+}
+
 /* Accounts */
 
 [data-color] {

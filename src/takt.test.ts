@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, assert, beforeEach, describe, test } from 'orca/testing'
 import { demoAccounts, demoFleet } from './demo-data'
 import { findPluginKey } from './open-panel'
+import { logEnd } from './log-text'
 import { parseAccounts, parseFleet } from './parse'
 import { createTakt } from './takt'
 
@@ -100,6 +101,125 @@ describe('takt', () => {
   })
 })
 
+describe('logs', () => {
+  const log = { badge: 'failed', title: 'Build' }
+
+  /** A takt that lists these failures and runs `body` for their logs. Each log it is asked for is noted. */
+  async function taktWith(body: string, ids: unknown[] = ['build-17'], options = {}) {
+    const fleet = answer({ rows: [], log: ids.map((id, index) => ({ ...log, id, title: `Build ${index}` })) })
+    const asked = join(folder, 'asked')
+    writeFileSync(asked, '')
+    const takt = createTakt({
+      programs: [program(`[ "$1" = panel ] && { ${fleet}; exit; }\necho "$*" >> '${asked}'\n${body}`)],
+      ...options
+    })
+    await takt.fleet()
+    return { takt, asked: () => readFileSync(asked, 'utf8') }
+  }
+
+  test('keeps the end of a log far larger than what it holds', async () => {
+    const { takt, asked } = await taktWith("yes 'one of many lines' | head -n 300000; echo 'error: the reason'", undefined, {
+      maxBytes: 1_000
+    })
+    const answered = await takt.log('build-17')
+    assert.ok(!answered.problem)
+    const lines = answered.text.split('\n')
+    assert.equal(lines.length, 200)
+    assert.equal(lines[0], 'one of many lines')
+    assert.equal(lines.at(-1), 'error: the reason')
+    assert.equal(answered.isCut, true)
+    assert.equal(asked(), 'logs build-17\n')
+  })
+
+  test('passes on a short log whole, also a character that arrives in two pieces', async () => {
+    const { takt } = await taktWith("printf 'caf\\303'; sleep 0.1; printf '\\251\\n'")
+    assert.deepEqual(await takt.log('build-17'), { text: 'café', isCut: false })
+  })
+
+  test('asks only for a failure in its last reading, and never with an option', async () => {
+    const { takt, asked } = await taktWith('echo text', ['build-17', '--follow', '-f', 'a b', '../x', 7])
+    for (const id of ['other-1', '--follow', '-f', 'a b', '../x', 7, '', undefined, null, ['build-17'], { id: 'build-17' }])
+      assert.deepEqual(await takt.log(id), { problem: { kind: 'gone' } }, String(id))
+    assert.equal(asked(), '')
+    assert.equal((await takt.log('build-17')).problem, undefined)
+  })
+
+  test('tells a log that is gone from one that could not be read', async () => {
+    const gone = await taktWith(`echo "takt: there's no job build-17." >&2; exit 3`)
+    assert.deepEqual(await gone.takt.log('build-17'), { problem: { kind: 'gone' } })
+    const away = await taktWith('echo half; echo "takt: coordinator unavailable" >&2; exit 1')
+    assert.deepEqual(await away.takt.log('build-17'), {
+      problem: { kind: 'unreachable', message: 'coordinator unavailable' }
+    })
+    const hanging = await taktWith('echo half; sleep 5', undefined, { timeoutMs: 300 })
+    assert.deepEqual(await hanging.takt.log('build-17'), { problem: { kind: 'timeout' } })
+    const endless = await taktWith('exec yes', undefined, { timeoutMs: 300 })
+    assert.deepEqual(await endless.takt.log('build-17'), { problem: { kind: 'timeout' } })
+  })
+
+  test('does not call a log gone before the first reading of the jobs', async () => {
+    const unread = createTakt({ programs: ['/nonexistent/takt'] })
+    assert.equal((await unread.log('build-17')).problem?.kind, 'timeout')
+    await unread.fleet()
+    assert.equal((await unread.log('build-17')).problem?.kind, 'missing')
+  })
+
+  const end = (text: string, isCut = false) => logEnd(new TextEncoder().encode(text), isCut)
+
+  test('shows plain text: no escapes, the last state of progress lines, no control characters', () => {
+    const cases = [
+      ['\x1b[1;31mred\x1b[0m \x1b[38:5:9mtext\x1b[K', 'red text'],
+      ['\x1b]0;title\x07a \x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\', 'a link'],
+      ['\x1b(Bplain\x1b=\x1b7', 'plain'],
+      ['ends early\x1b[3', 'ends early'],
+      ['ends in a title\n\x1b]0;title', 'ends in a title'],
+      ['ends in a title\n\x1b]0;title\x1b', 'ends in a title'],
+      ['the error\r\0\n\x07\n', 'the error'],
+      ['\x1b[2K\x1b[1G10%\x1b[2K\x1b[1G50%\x1b[2K\x1b[Gfailed', 'failed'],
+      ['10%\r50%\r100%\nnext\r\n', '100%\nnext'],
+      ['50%\r\x1b[K100%\r', '100%'],
+      ['working\r       \rdone', 'done'],
+      ['\tkept\0\b\x7f\u0085', '\tkept'],
+      ['<b>&amp;</b>', '<b>&amp;</b>']
+    ] as const
+    for (const [raw, expected] of cases)
+      assert.deepEqual(end(raw), { text: expected, isCut: false }, JSON.stringify(raw))
+  })
+
+  test('starts a cut log with a whole line, not inside a character or an escape', () => {
+    assert.deepEqual(end(';31mred\nwhole\n', true), { text: 'whole', isCut: true })
+    assert.deepEqual(end('0%\r;31m50%\r\x1b[32m100%', true), { text: '100%', isCut: true })
+    assert.deepEqual(logEnd(new Uint8Array([0xa9, 0x0a, 0x61]), true), { text: 'a', isCut: true })
+    for (const newline of ['\n', '\r\n']) {
+      const single = end(`;31m${'x'.repeat(5_000)}the end${newline}`, true).text
+      assert.ok(single.startsWith('…x') && single.endsWith('the end'))
+    }
+  })
+
+  test('tells an empty log', () => {
+    for (const raw of ['', '\n\n', '\x1b[0m\r\n'])
+      assert.deepEqual(end(raw), { text: '', isCut: false })
+  })
+
+  test('handles repeated marks without slowing down', () => {
+    const started = Date.now()
+    for (const part of ['\r', '\x1b]', '\x1b[', '\x1b[1G', '\x9d', '\x1b ', ' ', '\n'])
+      for (const isCut of [false, true])
+        end(`${part.repeat(Math.floor(500_000 / part.length))}x`, isCut)
+    assert.ok(Date.now() - started < 2_000)
+  })
+
+  test('keeps the largest log within what Orca lets a worker send', () => {
+    for (const part of ['語', '"', '\t', '\ud83d\ude00']) {
+      const { text } = end(`x${part.repeat(3_000)}\n`.repeat(300))
+      assert.equal(text.split('\n').length, 200)
+      const bytes = new TextEncoder().encode(JSON.stringify(text)).length
+      assert.ok(bytes < 1_000_000, `${bytes} bytes`)
+      assert.ok(!/\\ud/.test(JSON.stringify(text)))
+    }
+  })
+})
+
 describe('parsing', () => {
   test('sorts demo rows into machines, jobs, queue and failures', () => {
     const fleet = parseFleet(demoFleet)
@@ -121,6 +241,34 @@ describe('parsing', () => {
       { id: 'd', badge: 'done', at: 5 }
     ]
     assert.deepEqual(parseFleet({ rows: [], log })?.failures.map(job => job.key), ['c#0', 'a#0'])
+  })
+
+  test('groups repeated failures before it cuts the list', () => {
+    const failure = { title: 'Tests', machine: 'atlas', job: { project: 'engine' }, badge: 'failed' }
+    const repeats = Array.from({ length: 8 }, (_, index) => ({ ...failure, id: `t${index}`, at: 100 - index }))
+    const others = ['a', 'b', 'c', 'd', 'e'].map((title, index) => ({ ...failure, title, id: title, at: 50 - index }))
+    const { failures = [] } = parseFleet({ rows: [], log: [...others, ...repeats] }) ?? {}
+    assert.deepEqual(failures.map(({ title }) => title), ['Tests', 'a', 'b', 'c', 'd'])
+    assert.equal(failures[0]?.id, 't0')
+    assert.deepEqual(failures[0]?.states, [{ name: 'failed', count: 8 }])
+    assert.deepEqual(failures[0]?.earlier.map(({ at }) => at), [99, 98, 97, 96])
+  })
+
+  test('groups only the same title, project and machine, and counts failed and lost apart', () => {
+    const failure = { title: 'Tests', machine: 'atlas', job: { project: 'engine' }, badge: 'failed' }
+    const log = [
+      { ...failure, id: 'a', at: 9, badge: 'lost' },
+      { ...failure, id: 'b', at: 8 },
+      { ...failure, id: 'c', at: 7, machine: 'mini' },
+      { ...failure, id: 'd', at: 6, job: { project: 'web' } },
+      { ...failure, id: 'e', at: 5, badge: undefined, exit_code: 1 },
+      { id: 'f', badge: 'failed', at: 4 },
+      { id: 'g', badge: 'failed', at: 3 }
+    ]
+    const { failures = [] } = parseFleet({ rows: [], log }) ?? {}
+    assert.deepEqual(failures.map(({ id }) => id), ['a', 'c', 'd', 'f', 'g'])
+    assert.deepEqual(failures[0]?.states, [{ name: 'lost', count: 1 }, { name: 'failed', count: 2 }])
+    assert.equal(new Set(failures.map(({ group }) => group)).size, 5)
   })
 
   test('reads sizes, history and graphics memory', () => {

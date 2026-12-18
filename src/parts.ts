@@ -41,6 +41,10 @@ export function emptyState(title: string, help?: string): View {
   return view('div', { class: 'empty' }, view('strong', {}, title), note(help))
 }
 
+export function problemTitle(kind: Problem['kind']): string {
+  return PROBLEMS[kind].title
+}
+
 function problemNotice({ problem, data, fetchedAt }: Snapshot<unknown>): View | null {
   if (!problem)
     return null

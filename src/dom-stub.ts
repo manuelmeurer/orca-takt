@@ -73,11 +73,16 @@ export class StubElement {
   }
 }
 
+type Listener = (event?: object) => void
+
 export class StubDocument {
   hidden = false
   readonly body: StubElement = new StubElement('body', this)
   activeElement: StubElement = this.body
-  private readonly listeners = new Map<string, Set<() => void>>()
+  /** What was copied, unless `refusesCopy`. */
+  clipboard = ''
+  refusesCopy = false
+  private readonly listeners = new Map<string, Set<Listener>>()
 
   createElement(tag: string): StubElement {
     return new StubElement(tag, this)
@@ -87,16 +92,28 @@ export class StubDocument {
     return this.body.visible().find(element => element.id === id) ?? null
   }
 
-  addEventListener(name: string, listener: () => void): void {
+  addEventListener(name: string, listener: Listener): void {
     this.listeners.set(name, (this.listeners.get(name) ?? new Set()).add(listener))
   }
 
-  removeEventListener(name: string, listener: () => void): void {
+  removeEventListener(name: string, listener: Listener): void {
     this.listeners.get(name)?.delete(listener)
   }
 
-  emit(name: string): void {
+  emit(name: string, event?: object): void {
     for (const listener of this.listeners.get(name) ?? [])
-      listener()
+      listener(event)
+  }
+
+  execCommand(name: string): boolean {
+    if (this.refusesCopy)
+      return false
+    const clipboardData = {
+      setData: (_type: string, text: string) => {
+        this.clipboard = text
+      }
+    }
+    this.emit(name, { clipboardData, preventDefault: () => {} })
+    return true
   }
 }

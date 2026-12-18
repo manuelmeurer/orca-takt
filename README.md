@@ -4,7 +4,7 @@ An unofficial [Orca](https://orca.dev) plugin that shows what [Takt](https://tak
 
 ![Two panels: the fleet with charts, bars and jobs, and agent accounts with their usage](images/cover.png)
 
-- **Fleet:** machines with their state, recent CPU, memory, GPU, disk and network history, and what each running job reserved, colored by priority. Below them queued jobs with the reason they wait, and recent failures. Expand a row for details, or close a machine to one line.
+- **Fleet:** machines with their state, recent CPU, memory, GPU, disk and network history, and what each running job reserved, colored by priority. Below them queued jobs with the reason they wait, and recent failures. Expand a row for details, or close a machine to one line. Failures of the same job on the same machine share a row, such as "failed 2× · 18m ago". Expand it to see the end of the newest one's log, and to copy that or the job's ID.
 - **Accounts:** usage of your agent accounts, with reset times, warnings and limits for single models. Expand an account for the exact reset dates.
 - **Status bar:** "2 running · 1 queued". Press it to open the panel; this works only while a workspace is showing. When Takt can't be read, it names the problem instead of showing old counts.
 
@@ -34,9 +34,12 @@ https://github.com/manuelmeurer/orca-takt.git
 The plugin has a worker, which Orca runs outside its sandbox with **your user account's full access**. Orca keeps it running while the plugin is enabled, because of the status bar item. It starts only these programs, without a shell:
 
 - `takt panel --json fleet` and `takt panel --json accounts`
+- `takt logs <job ID>`, for a recent failure whose row is open, and only if it is in the latest reading
 - `orca plugin list --json` and `orca plugin open <this plugin>`, when you press the status bar item or run the "Show Takt panel" command
 
 Reading accounts is not always passive on Takt's side. Every few minutes Takt itself starts `codex` and `agy` to ask for current usage, and if you turned on Takt's automatic account switching, a reading can trigger a switch.
+
+Logs can hold secrets. A log is read only once its row is open: when you expand it, or when a job fails whose row, or whose earlier failure's row, you left open. The plugin keeps at most the last 200 lines, each cut after 1,000 characters, in the panel's memory, until the failure leaves the list or the panel closes. It never writes logs to disk or to the plugin's own log. "Copy log" puts the shown lines on the clipboard, without starting a program.
 
 It asks for no Orca capabilities and stores only which view was open last.
 

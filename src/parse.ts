@@ -1,5 +1,5 @@
 // Takes from Takt's JSON only what the panel shows. Every field may be missing or of another type.
-import type { Account, Accounts, Fleet, Gpu, Job, Machine, Meter, Stat } from './protocol'
+import type { Account, Accounts, Failure, Fleet, Gpu, Job, Machine, Meter, Stat } from './protocol'
 
 type Json = Record<string, unknown>
 
@@ -11,6 +11,7 @@ const MAX_PARTS = 6
 const MAX_MARKERS = 4
 const MAX_SAMPLES = 20
 const MAX_FAILURES = 5
+const MAX_EARLIER = 4
 const MAX_TEXT = 160
 const MAX_LABEL = 40
 const MAX_FACT = 80
@@ -181,9 +182,37 @@ function list<Item>(rows: Json[], limit: number, parse: (row: Json) => Item): (I
   })
 }
 
-function failed(row: Json): boolean {
+function isFailure(row: Json): boolean {
   const badge = label(row.badge)
   return badge ? badge === 'failed' || badge === 'lost' : (number(row.exit_code) ?? 0) !== 0
+}
+
+/** Starts with a letter or digit, so that takt can't take it for an option. */
+function jobId(value: unknown): string | undefined {
+  return typeof value === 'string' && /^[a-z0-9][\w.-]{0,99}$/i.test(value) ? value : undefined
+}
+
+/** Takes rows from newest to oldest. Jobs without a title may have nothing in common, so they stay apart. */
+function failures(rows: Json[]): Failure[] {
+  const groups = new Map<string, Failure>()
+  const jobs = list(rows, rows.length, row => ({ ...job(row), id: jobId(row.id), isNamed: text(row.title) !== undefined }))
+  for (const { isNamed, ...item } of jobs) {
+    const group = JSON.stringify(isNamed ? [item.title, item.project, item.machine] : [item.key])
+    const state = item.badge ?? 'failed'
+    const known = groups.get(group)
+    if (!known) {
+      groups.set(group, compact({ ...item, group, states: [{ name: state, count: 1 }], earlier: [] }))
+      continue
+    }
+    const counted = known.states.find(({ name }) => name === state)
+    if (counted)
+      counted.count += 1
+    else
+      known.states.push({ name: state, count: 1 })
+    if (known.earlier.length < MAX_EARLIER)
+      known.earlier.push(compact({ state, at: item.at }))
+  }
+  return [...groups.values()].slice(0, MAX_FAILURES)
 }
 
 function isAnswer(json: unknown): json is Json {
@@ -198,8 +227,8 @@ export function parseFleet(json: unknown): Fleet | null {
   const machines = ofKind('machine')
   const running = ofKind('job')
   const queued = ofKind('queue')
-  const failures = objects(json.log)
-    .filter(failed)
+  const failed = objects(json.log)
+    .filter(isFailure)
     .sort((first, second) => (number(second.at) ?? 0) - (number(first.at) ?? 0))
   return compact({
     summary: text(json.summary),
@@ -209,7 +238,7 @@ export function parseFleet(json: unknown): Fleet | null {
     machines: list(machines, MAX_MACHINES, row => machine(row, running)),
     running: list(running, MAX_JOBS, job),
     queued: list(queued, MAX_JOBS, job),
-    failures: list(failures, MAX_FAILURES, job)
+    failures: failures(failed)
   })
 }
 

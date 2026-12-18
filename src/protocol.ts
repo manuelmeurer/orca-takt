@@ -59,6 +59,18 @@ export type Job = Entry & {
   facts: string[]
 }
 
+/** Failures with the same title, project and machine: the newest one, with what came before it. */
+export type Failure = Job & {
+  /** What its log is asked for with. Missing if Takt gave none that is safe to pass on. */
+  id?: string
+  /** Unique within the list, and the same when a newer failure joins. */
+  group: string
+  /** Of all its failures, the newest one's state first. */
+  states: { name: string; count: number }[]
+  /** The newest few before this one, newest first. */
+  earlier: { state: string; at?: number }[]
+}
+
 export type Fleet = {
   summary?: string
   wait?: string
@@ -69,7 +81,7 @@ export type Fleet = {
   machines: Machine[]
   running: Job[]
   queued: Job[]
-  failures: Job[]
+  failures: Failure[]
 }
 
 export type Account = Entry & { provider?: string; meters: Meter[] }
@@ -95,6 +107,11 @@ export type Snapshot<Data> = {
   problem: Problem | null
 }
 
+/** The end of a job's log, as plain text. `gone`: Takt does not know the job, or no longer lists its failure. */
+export type LogAnswer =
+  | { text: string; isCut: boolean; problem?: undefined }
+  | { problem: { kind: Problem['kind'] | 'gone'; message?: string } }
+
 /** `cached` answers at once with the last reading, which may be empty, without asking Takt. */
 export type ReadOptions = { cached?: boolean }
 
@@ -102,5 +119,6 @@ declare module 'orca' {
   interface PluginRequests {
     fleet: { input: ReadOptions | undefined; output: Snapshot<Fleet> }
     accounts: { input: ReadOptions | undefined; output: Snapshot<Accounts> }
+    log: { input: { id: string }; output: LogAnswer }
   }
 }

@@ -4,6 +4,9 @@ What users notice, newest first. Each version's entry is also its GitHub release
 
 ## Unreleased
 
+- Expand a recent failure to see the end of its log, without opening a terminal. Colors and progress bars are cleaned up, and buttons copy the log or the job's ID.
+- Repeated failures of the same job on the same machine now share one row, such as "failed 2× · 18m ago", so they no longer push other failures out of the list.
+
 ## 0.1.0 (2026-12-18)
 
 First release.

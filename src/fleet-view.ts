@@ -1,5 +1,6 @@
 import { view, type Child, type View } from './dom'
 import { failedJobs, queuedJobs, runningJobs } from './jobs'
+import type { LogTools } from './log-view'
 import { machineSection } from './machine'
 import { emptyState, more, note } from './parts'
 import type { Fleet } from './protocol'
@@ -22,7 +23,9 @@ function section(title: string, count: number | undefined, ...content: Child[]):
   )
 }
 
-export function fleetView({ totals, wait, machines, running, queued, failures, empty }: Fleet): Child[] {
+export function fleetView(fleet: Fleet, tools: LogTools): Child[] {
+  const { totals, wait, machines, running, queued, failures, empty } = fleet
+  tools.logs.keep(failures.map(failure => failure.id))
   const names = new Set(machines.map(machine => machine.title))
   const elsewhere = running.filter(job => !job.machine || !names.has(job.machine))
   const withHistory = machines.filter(machine => machine.stats.some(stat => stat.samples))
@@ -55,6 +58,6 @@ export function fleetView({ totals, wait, machines, running, queued, failures, e
     totals.queued > 0
       ? section('Queued', totals.queued, queuedJobs(queued), more(totals.queued, queued.length))
       : null,
-    failures.length > 0 ? section('Recent failures', undefined, failedJobs(failures)) : null
+    failures.length > 0 ? section('Recent failures', undefined, failedJobs(failures, tools)) : null
   ]
 }
