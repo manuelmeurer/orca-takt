@@ -61,9 +61,43 @@
         "tooltip": "Takt: no reading yet",
         "command": "open"
       }
+    ],
+    "settings": [
+      {
+        "key": "notifyFailures",
+        "title": "Notify when a job fails",
+        "description": "Also when a job is lost, such as when its machine went away.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "notifyWaits",
+        "title": "Notify when a job waits long",
+        "description": "Once for each job that waits in the queue longer than the time below.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "waitMinutes",
+        "title": "Minutes a job may wait",
+        "description": "From 1 to 1440 (a day). Used only while the notification above is on.",
+        "type": "integer",
+        "default": 10,
+        "minimum": 1,
+        "maximum": 1440
+      },
+      {
+        "key": "notifyLimits",
+        "title": "Notify when an account's limit is nearly used up",
+        "description": "At 90%, once until the limit resets. While this is on, the plugin asks Takt about your accounts every 10 minutes, even with the panel closed. For that, Takt may start codex and agy, and may switch accounts if you turned on its automatic switching.",
+        "type": "boolean",
+        "default": false
+      }
     ]
   },
   "capabilities": [
+    { "kind": "notifications:show" },
+    { "kind": "settings:own" },
     { "kind": "workspace:read" }
   ]
 }

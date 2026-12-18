@@ -9,6 +9,8 @@ What users notice, newest first. Each version's entry is also its GitHub release
 - The new History tab lists Takt's recent jobs, with a search, a filter for failed ones, and their logs.
 - Jobs of the project you are working on in Orca stand out, and one press hides the others.
 - A job's details say who asked for it, such as "Requested by Claude Code".
+- Notifications, all off until you turn them on in the plugin's settings: when a job fails, when one waits long in the queue, and when an account's limit is nearly used up. Several at once become one.
+- Accounts say when a limit would run out before it resets, such as "At this pace, used up in about 14h, before it resets".
 
 ## 0.1.0 (2026-12-18)
 

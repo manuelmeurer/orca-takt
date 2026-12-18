@@ -1,4 +1,5 @@
 import { logEnd } from './log-text'
+import { parseJobs, type Jobs } from './notify-jobs'
 import { parseAccounts, parseFleet } from './parse'
 import type { Accounts, Fleet, LogAnswer, Problem, ReadOptions, Snapshot } from './protocol'
 import { run, runTail, type RunOptions, type RunResult } from './run'
@@ -20,6 +21,8 @@ const NOT_FOUND = 3
 export type Takt = {
   fleet(options?: ReadOptions): Promise<Snapshot<Fleet>>
   accounts(options?: ReadOptions): Promise<Snapshot<Accounts>>
+  /** All jobs of the last good fleet reading, for notifications. */
+  jobs(): Jobs | null
   /** Only of a finished job in the last fleet reading. `id` comes from the panel and may be anything. */
   log(id: unknown): Promise<LogAnswer>
 }
@@ -81,7 +84,13 @@ export function createTakt(overrides: Partial<RunOptions> = {}): Takt {
     }
   }
 
-  const fleet = reader('fleet', parseFleet)
+  let jobs: Jobs | null = null
+  const fleet = reader('fleet', json => {
+    const data = parseFleet(json)
+    if (data)
+      jobs = parseJobs(json)
+    return data
+  })
 
   async function log(id: unknown): Promise<LogAnswer> {
     const { data, problem: unread } = await fleet({ cached: true })
@@ -102,5 +111,5 @@ export function createTakt(overrides: Partial<RunOptions> = {}): Takt {
     return problem ? { problem } : logEnd(result.bytes, result.isCut)
   }
 
-  return { fleet, accounts: reader('accounts', parseAccounts), log }
+  return { fleet, jobs: () => jobs, accounts: reader('accounts', parseAccounts), log }
 }

@@ -1,6 +1,7 @@
 import type { OrcaWorkerApi } from 'orca/worker'
-import { afterEach, assert, mountWorker, test, type TestWorker } from 'orca/testing'
+import { afterEach, assert, mockHost, mountWorker, test, type MockHost, type TestWorker } from 'orca/testing'
 import { demoAccounts, demoFleet } from './demo-data'
+import { parseJobs } from './notify-jobs'
 import { parseAccounts, parseFleet } from './parse'
 import type { Fleet, Problem, ReadOptions, Snapshot } from './protocol'
 import { deactivate, start } from './worker'
@@ -12,8 +13,10 @@ let mounted: TestWorker | undefined
 // A failed test leaves its worker's timer running, which would keep the test run alive.
 afterEach(() => mounted?.deactivate())
 
-async function mount(options: { open?: () => Promise<void>; backgroundMs?: number; slowMs?: number } = {}) {
-  const state = { fleet: good, reads: 0, delay: Promise.resolve(), logIds: [] as unknown[] }
+type Options = { open?: () => Promise<void>; backgroundMs?: number; slowMs?: number; host?: MockHost }
+
+async function mount(options: Options = {}) {
+  const state = { fleet: good, reads: 0, delay: Promise.resolve(), logIds: [] as unknown[], jobs: parseJobs(demoFleet), accountReads: 0 }
   const takt = {
     fleet: async ({ cached }: ReadOptions = {}) => {
       if (cached)
@@ -22,7 +25,11 @@ async function mount(options: { open?: () => Promise<void>; backgroundMs?: numbe
       await state.delay
       return state.fleet
     },
-    accounts: async () => ({ data: parseAccounts(demoAccounts), fetchedAt: 1, problem: null }),
+    jobs: () => state.jobs,
+    accounts: async ({ cached }: ReadOptions = {}) => {
+      state.accountReads += cached ? 0 : 1
+      return { data: parseAccounts(demoAccounts), fetchedAt: 1, problem: null }
+    },
     log: async (id: unknown) => {
       state.logIds.push(id)
       return { text: 'a secret', isCut: false }
@@ -32,7 +39,7 @@ async function mount(options: { open?: () => Promise<void>; backgroundMs?: numbe
     default: (orca: OrcaWorkerApi) =>
       start(orca, takt, options.open ?? (async () => {}), options),
     deactivate
-  })
+  }, { host: options.host })
   mounted = worker
   const finish = async () => {
     await worker.deactivate()
@@ -146,5 +153,24 @@ test('stops showing counts while a read takes long', async () => {
   assert.equal(items().at(-1)?.text, 'Waiting for Takt')
   await answer
   assert.equal(items().at(-1)?.text, '2 running · 1 queued')
+  await finish()
+})
+
+test('notifies of a failure found in the background, and reads no accounts for it', async () => {
+  const host = mockHost({
+    settings: { notifyFailures: true },
+    results: { 'statusBar.update': { ok: true }, 'notifications.show': { delivered: true } }
+  })
+  const { state, finish } = await mount({ host, backgroundMs: 10 })
+  await pause(100)
+  assert.deepEqual(host.callsOf('notifications.show'), [])
+  const [old] = state.jobs.failed
+  assert.ok(old)
+  state.jobs = { ...state.jobs, failed: [{ ...old, id: 'build-18', endedAt: Date.now() }, old] }
+  await pause(100)
+  assert.deepEqual(host.callsOf('notifications.show'), [
+    { title: '1 job failed', body: 'Failed: Package app · studio' }
+  ])
+  assert.equal(state.accountReads, 0)
   await finish()
 })

@@ -1,7 +1,8 @@
 import type { OrcaWorkerApi } from 'orca/worker'
+import { createNotifier } from './notify'
 import { createProjectReader } from './focused-project'
 import { openPanel } from './open-panel'
-import type { Fleet, Problem, Snapshot } from './protocol'
+import type { Accounts, Fleet, Problem, Snapshot } from './protocol'
 import { createTakt, type Takt } from './takt'
 
 /** How often the status bar item is refreshed while no panel asks for the fleet. */
@@ -70,6 +71,11 @@ export function start(
     }
   }
 
+  const notifier = createNotifier(orca, {
+    readFleet: () => void refreshFleet(),
+    readAccounts: () => void refreshAccounts()
+  })
+
   async function refreshFleet(): Promise<Snapshot<Fleet>> {
     const slow = setTimeout(() => {
       if (!stopped)
@@ -80,13 +86,20 @@ export function start(
       // Each reading postpones the background one, so an open panel replaces it.
       clearTimeout(timer)
       timer = setTimeout(() => void refreshFleet(), backgroundMs)
+      void notifier.fleet(snapshot, takt.jobs())
       await show(statusItem(snapshot))
     }
     return snapshot
   }
 
+  async function refreshAccounts(): Promise<Snapshot<Accounts>> {
+    const snapshot = await takt.accounts()
+    void notifier.accounts(snapshot)
+    return snapshot
+  }
+
   orca.panels.handle('fleet', input => (input?.cached ? takt.fleet(input) : refreshFleet()))
-  orca.panels.handle('accounts', input => takt.accounts(input))
+  orca.panels.handle('accounts', input => (input?.cached ? takt.accounts(input) : refreshAccounts()))
   orca.panels.handle('log', input => takt.log(input?.id))
   orca.panels.handle('project', createProjectReader(orca))
   orca.commands.register('open', async () => {
@@ -102,6 +115,7 @@ export function start(
   stop = async () => {
     stopped = true
     clearTimeout(timer)
+    notifier.stop()
     await show({ text: 'Takt', tone: 'neutral', tooltip: 'Takt: not updating' })
   }
 }

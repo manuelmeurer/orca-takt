@@ -909,10 +909,15 @@ pre {
 }
 
 .limits,
+.forecast,
 .reset {
   grid-column: 2 / -1;
   color: var(--muted);
   font-size: 11px;
+}
+
+.forecast {
+  color: var(--text);
 }
 
 .account details:not([open]) ~ .usage .reset {

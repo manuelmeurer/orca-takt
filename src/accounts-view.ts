@@ -1,31 +1,39 @@
 import { view, type Child, type View } from './dom'
-import { join, percent } from './format'
+import { usedUpIn, windowLength } from './forecast'
+import { duration, join, percent } from './format'
+import { limitsOf, NEARLY_USED_UP, tooltipLines, type Limit } from './limits'
 import { emptyState, more, note, tone } from './parts'
-import type { Account, Accounts, Meter } from './protocol'
+import type { Account, Accounts, Meter, Snapshot } from './protocol'
 
-const NEARLY_USED_UP = 90
+const MINUTE = 60_000
+/** An older reading's time left is no longer right. */
+const MAX_AGE = 30_000
 /** How many colors src/panel.css has for providers. */
 const PROVIDER_COLORS = 5
 
-/** Takt joins all resets with the limits: "Resets A · Opus 72.0% · Resets B". One line each, B named after its limit. */
-function resets({ tooltip, markers }: Meter): string[] {
-  const lines: string[] = []
-  let limit: string | undefined
-  for (const part of tooltip?.split(' · ') ?? []) {
-    const name = part.replace(/ [\d.]+%$/, '')
-    if (markers.some(marker => marker.name === name)) {
-      limit = name
-      continue
-    }
-    lines.push(limit ? `${limit}: ${part}` : part)
-    limit = undefined
-  }
-  return lines
+/** Rounded down, so that it never names a time after the reset. */
+function roughly(ms: number): string {
+  if (ms < 5 * MINUTE)
+    return 'in a few minutes'
+  const step = ms < 60 * MINUTE ? 5 : ms < 600 * MINUTE ? 10 : 60
+  return `in about ${duration(Math.floor(ms / (step * MINUTE)) * step * MINUTE)}`
 }
 
-function usage(meter: Meter): View {
+function forecasts(provider: string | undefined, limits: Limit[]): string[] {
+  return limits.flatMap(({ name, model, used, resetsIn }) => {
+    const length = windowLength(provider, name)
+    const left =
+      length === undefined || used === null || resetsIn === undefined ? undefined : usedUpIn(used, resetsIn, length)
+    if (left === undefined)
+      return []
+    return `${model ? `${model}: at` : 'At'} this pace, used up ${roughly(left)}, before it resets`
+  })
+}
+
+function usage(meter: Meter, provider: string | undefined, isCurrent: boolean): View {
   const { name, used, hint, markers } = meter
-  const dates = resets(meter)
+  const dates = tooltipLines(meter).map(({ model, text }) => (model ? `${model}: ${text}` : text))
+  const warnings = isCurrent ? forecasts(provider, limitsOf(meter)) : []
   const limits = markers.map(marker => `${marker.name} ${percent(marker.used)}`)
   const reading = used === null ? 'no reading' : percent(used)
   return view(
@@ -41,7 +49,7 @@ function usage(meter: Meter): View {
         'aria-valuemin': 0,
         'aria-valuemax': 100,
         'aria-valuenow': used ?? undefined,
-        'aria-valuetext': join(reading, hint, ...limits, ...dates)
+        'aria-valuetext': join(reading, hint, ...limits, ...warnings, ...dates)
       },
       view('i', { class: 'used', style: `width:${used ?? 0}%` }),
       ...markers.map((marker, index) =>
@@ -51,12 +59,15 @@ function usage(meter: Meter): View {
     view('span', { class: 'number' }, used === null ? '–' : reading),
     view('span', { class: 'number time', title: hint }, hint ?? ''),
     limits.length > 0 ? note(join(...limits), 'limits') : null,
+    warnings.map((warning, index) => view('p', { key: `${index}`, class: 'forecast' }, warning)),
     dates.map((date, index) => view('p', { key: `${index}`, class: 'reset' }, date))
   )
 }
 
-function accountSection(account: Account, color: number): View {
-  const { key, title, subtitle, badge, warning, detail, hint, meters } = account
+function accountSection(account: Account, color: number, isFresh: boolean): View {
+  const { key, provider, title, subtitle, badge, warning, detail, hint, meters } = account
+  // Takt names the age or the fault of a reading that is not current.
+  const isCurrent = isFresh && !detail && !warning
   return view(
     'section',
     { key, class: 'account', 'data-color': color, 'aria-label': join(title, subtitle) },
@@ -73,12 +84,15 @@ function accountSection(account: Account, color: number): View {
     ),
     note(warning, 'warning-text'),
     note(join(detail, hint)),
-    ...meters.map(usage),
+    ...meters.map(meter => usage(meter, provider, isCurrent)),
     meters.length === 0 ? note('No usage reading') : null
   )
 }
 
-export function accountsView({ accounts, summary, empty, total }: Accounts): Child[] {
+export function accountsView(
+  { accounts, summary, empty, total }: Accounts,
+  { problem, fetchedAt }: Pick<Snapshot<Accounts>, 'problem' | 'fetchedAt'>
+): Child[] {
   if (accounts.length === 0)
     return [
       emptyState(
@@ -86,11 +100,13 @@ export function accountsView({ accounts, summary, empty, total }: Accounts): Chi
         empty ?? 'Run takt accounts in a terminal to check your accounts.'
       )
     ]
+  const age = Date.now() - (fetchedAt ?? 0)
+  const isFresh = !problem && age >= 0 && age <= MAX_AGE
   const providers = [...new Set(accounts.map(({ provider, title }) => provider ?? title))].sort()
   return [
     view('div', { class: 'totals' }, note(summary)),
     accounts.map(account =>
-      accountSection(account, providers.indexOf(account.provider ?? account.title) % PROVIDER_COLORS)
+      accountSection(account, providers.indexOf(account.provider ?? account.title) % PROVIDER_COLORS, isFresh)
     ),
     more(total, accounts.length)
   ]
