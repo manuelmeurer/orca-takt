@@ -6,8 +6,12 @@ export class StubElement {
   parent: StubElement | null = null
   onclick: (() => void) | null = null
   onkeydown: ((event: { key: string; preventDefault(): void }) => void) | null = null
+  oninput: ((event: { currentTarget: StubElement }) => void) | null = null
   ontoggle: ((event: { currentTarget: StubElement }) => void) | null = null
+  /** How often a script, not the person typing, replaced the text of an input. */
+  valueWrites = 0
   private text = ''
+  private typed = ''
 
   constructor(readonly tag: string, private readonly page: StubDocument) {}
 
@@ -18,6 +22,21 @@ export class StubElement {
   set textContent(text: string) {
     this.children = []
     this.text = text
+  }
+
+  get value(): string {
+    return this.typed
+  }
+
+  set value(text: string) {
+    this.typed = text
+    this.valueWrites += 1
+  }
+
+  /** As a person does. */
+  type(text: string): void {
+    this.typed = text
+    this.oninput?.({ currentTarget: this })
   }
 
   get isConnected(): boolean {

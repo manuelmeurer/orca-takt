@@ -4,6 +4,7 @@ import type { LogTools } from './log-view'
 import { machineSection } from './machine'
 import { emptyState, more, note } from './parts'
 import type { Fleet } from './protocol'
+import { projectToggle, type Scope } from './this-project'
 
 /** Machines that ran a job since the panel was loaded. They stay open, so that short jobs don't make it jump.
  * One without history has little more to show than its closed line. */
@@ -23,9 +24,8 @@ function section(title: string, count: number | undefined, ...content: Child[]):
   )
 }
 
-export function fleetView(fleet: Fleet, tools: LogTools): Child[] {
+export function fleetView(fleet: Fleet, tools: LogTools, scope: Scope | null): Child[] {
   const { totals, wait, machines, running, queued, failures, empty } = fleet
-  tools.logs.keep(failures.map(failure => failure.id))
   const names = new Set(machines.map(machine => machine.title))
   const elsewhere = running.filter(job => !job.machine || !names.has(job.machine))
   const withHistory = machines.filter(machine => machine.stats.some(stat => stat.samples))
@@ -42,22 +42,31 @@ export function fleetView(fleet: Fleet, tools: LogTools): Child[] {
       view('b', {}, `${totals.running} running · ${totals.queued} queued`),
       note(wait)
     ),
+    scope
+      ? view(
+          'div',
+          { class: 'actions filters' },
+          projectToggle(scope, 'Only this project'),
+          scope.isOnly ? note(`Only jobs of ${scope.name}`) : null
+        )
+      : null,
     machines.length === 0 ? emptyState('No machines', empty) : null,
     machines.map(machine =>
       machineSection(
         machine,
         running.filter(job => job.machine === machine.title),
-        opened.has(machine.key)
+        opened.has(machine.key),
+        scope
       )
     ),
     more(totals.machines, machines.length),
-    elsewhere.length > 0 ? section('Other running jobs', undefined, runningJobs(elsewhere)) : null,
+    elsewhere.length > 0 ? section('Other running jobs', undefined, runningJobs(elsewhere, scope)) : null,
     totals.running > running.length
       ? section('Running', totals.running, more(totals.running, running.length))
       : null,
     totals.queued > 0
-      ? section('Queued', totals.queued, queuedJobs(queued), more(totals.queued, queued.length))
+      ? section('Queued', totals.queued, queuedJobs(queued, scope), more(totals.queued, queued.length))
       : null,
-    failures.length > 0 ? section('Recent failures', undefined, failedJobs(failures, tools)) : null
+    failures.length > 0 ? section('Recent failures', undefined, failedJobs(failures, tools, scope)) : null
   ]
 }

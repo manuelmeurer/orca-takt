@@ -136,7 +136,28 @@ describe('logs', () => {
     assert.deepEqual(await takt.log('build-17'), { text: 'café', isCut: false })
   })
 
-  test('asks only for a failure in its last reading, and never with an option', async () => {
+  test('answers for each finished job in its last reading, and for no other row', async () => {
+    const { takt, asked } = await taktWith('echo text')
+    const log = ['done', 'failed', 'lost', 'cancelled', 'running', 'queued', undefined].map(badge => ({
+      id: `${badge}-1`,
+      badge,
+      kind: 'recent'
+    }))
+    const body = answer({ rows: [], log: [...log, { id: '7', badge: 'failed', kind: 'event' }] })
+    program(`[ "$1" = panel ] && { ${body}; exit; }\necho "$*" >> '${folder}/asked'\necho text`)
+    await takt.fleet()
+    for (const id of ['running-1', 'queued-1', 'undefined-1', '7'])
+      assert.deepEqual(await takt.log(id), { problem: { kind: 'gone' } }, id)
+    for (const id of ['done-1', 'failed-1', 'lost-1', 'cancelled-1'])
+      assert.deepEqual(await takt.log(id), { text: 'text', isCut: false }, id)
+    assert.equal(asked(), 'logs done-1\nlogs failed-1\nlogs lost-1\nlogs cancelled-1\n')
+
+    program(`${answer({ rows: [], log: [] })}`)
+    await takt.fleet()
+    assert.deepEqual(await takt.log('done-1'), { problem: { kind: 'gone' } })
+  })
+
+  test('asks only for a job in its last reading, and never with an option', async () => {
     const { takt, asked } = await taktWith('echo text', ['build-17', '--follow', '-f', 'a b', '../x', 7])
     for (const id of ['other-1', '--follow', '-f', 'a b', '../x', 7, '', undefined, null, ['build-17'], { id: 'build-17' }])
       assert.deepEqual(await takt.log(id), { problem: { kind: 'gone' } }, String(id))
@@ -243,12 +264,12 @@ describe('parsing', () => {
     assert.deepEqual(parseFleet({ rows: [], log })?.failures.map(job => job.key), ['c#0', 'a#0'])
   })
 
-  test('groups repeated failures before it cuts the list', () => {
+  test('groups repeated failures', () => {
     const failure = { title: 'Tests', machine: 'atlas', job: { project: 'engine' }, badge: 'failed' }
     const repeats = Array.from({ length: 8 }, (_, index) => ({ ...failure, id: `t${index}`, at: 100 - index }))
     const others = ['a', 'b', 'c', 'd', 'e'].map((title, index) => ({ ...failure, title, id: title, at: 50 - index }))
     const { failures = [] } = parseFleet({ rows: [], log: [...others, ...repeats] }) ?? {}
-    assert.deepEqual(failures.map(({ title }) => title), ['Tests', 'a', 'b', 'c', 'd'])
+    assert.deepEqual(failures.map(({ title }) => title), ['Tests', 'a', 'b', 'c', 'd', 'e'])
     assert.equal(failures[0]?.id, 't0')
     assert.deepEqual(failures[0]?.states, [{ name: 'failed', count: 8 }])
     assert.deepEqual(failures[0]?.earlier.map(({ at }) => at), [99, 98, 97, 96])
@@ -269,6 +290,48 @@ describe('parsing', () => {
     assert.deepEqual(failures.map(({ id }) => id), ['a', 'c', 'd', 'f', 'g'])
     assert.deepEqual(failures[0]?.states, [{ name: 'lost', count: 1 }, { name: 'failed', count: 2 }])
     assert.equal(new Set(failures.map(({ group }) => group)).size, 5)
+  })
+
+  test('keeps all logged rows: unfinished jobs first, then the newest, with machine events told apart', () => {
+    const log = [
+      { id: 'a', badge: 'done', at: 5, kind: 'recent' },
+      { id: 'b', badge: 'running', at: 1, kind: 'recent' },
+      { id: 'c', badge: 'failed', at: 9, kind: 'recent' },
+      { id: '3', badge: 'failed', at: 8, kind: 'event', title: 'atlas · image' },
+      { id: 'd', at: 7, exit_code: 2 },
+      { id: 'e', badge: 'new state', at: 2 }
+    ]
+    const { history = [], failures = [], totals } = parseFleet({ rows: [], log }) ?? {}
+    assert.deepEqual(history.map(({ id, kind, badge }) => [id, kind, badge]), [
+      ['e', 'unfinished', 'new state'],
+      ['b', 'unfinished', 'running'],
+      ['c', 'ended', 'failed'],
+      ['3', 'event', 'failed'],
+      ['d', 'ended', 'failed'],
+      ['a', 'ended', 'done']
+    ])
+    assert.deepEqual(failures.map(({ id }) => id), ['c', 'd'])
+    assert.equal(totals?.history, 6)
+  })
+
+  test('tells who asked for a job, without its project', () => {
+    const cases = [
+      [{ who: 'Claude · web-shop', job: { project: 'web-shop', requested_by: 'Claude Code' } }, 'Claude Code'],
+      [{ who: 'Claude · web-shop', job: { project: 'web-shop', requested_by: 'Claude Code (pane 2)' } }, 'Claude Code (pane 2)'],
+      [{ who: 'Claude · web-shop', job: { project: 'web-shop' } }, 'Claude'],
+      [{ who: 'web-shop', job: { project: 'web-shop' } }, undefined],
+      [{ who: 'sam' }, 'sam'],
+      [{ job: { requested_by: 7 } }, undefined]
+    ] as const
+    for (const [row, expected] of cases)
+      for (const kind of ['job', 'queue', 'log']) {
+        const { running = [], queued = [], history = [] } =
+          parseFleet(kind === 'log' ? { rows: [], log: [row] } : { rows: [{ ...row, kind }] }) ?? {}
+        assert.equal([...running, ...queued, ...history][0]?.requestedBy, expected, JSON.stringify(row))
+      }
+    const facts = ['web-shop · atlas', 'Claude Code · build-1', 'Claude Code · other']
+    const [job] = parseFleet({ rows: [{ kind: 'job', id: 'build-1', facts, job: { requested_by: 'Claude Code' } }] })?.running ?? []
+    assert.deepEqual(job?.facts, ['web-shop · atlas', 'build-1', 'Claude Code · other'])
   })
 
   test('reads sizes, history and graphics memory', () => {
@@ -301,14 +364,24 @@ describe('parsing', () => {
     const stat = { name: long, value: long, hint: long, samples: many([123_456_789, 123_456_789]) }
     const host = { os: long, vram: many({ name: long, total_mb: 123_456, used_mb: 12_345, held_mb: 1_234 }) }
     const texts = { title: long, subtitle: long, detail: long, hint: long, badge: long, warning: long, facts: many(long) }
-    const row = { ...texts, host, provider: long, wait_short: long, id: long, machine: long, priority: long, who: long, meters: many(meter), stats: many(stat) }
+    const row = { ...texts, host, provider: long, wait_short: long, id: long, machine: long, priority: long, who: long, job: { project: long, requested_by: long }, meters: many(meter), stats: many(stat) }
     const rows = ['machine', 'job', 'queue'].flatMap(kind => many({ ...row, kind }))
-    for (const answer of [parseFleet({ rows, log: many({ ...row, badge: 'failed' }) }), parseAccounts({ rows })]) {
+    const log = many({ ...row, badge: 'failed' }).map((failed, index) => ({ ...failed, title: `${index}${long}` }))
+    for (const answer of [parseFleet({ rows, log }), parseAccounts({ rows })]) {
       const json = JSON.stringify(answer)
       const bytes = new TextEncoder().encode(json).length
       assert.ok(bytes < 1_048_576, `${bytes} bytes`)
       assert.ok((json.match(/[[{]/g) ?? []).length < 10_000)
     }
+  })
+
+  test('keeps 60 recent jobs of a usual length, next to long lists', () => {
+    const text = 'A title or a reason as long as Takt usually has'
+    const row = { title: text, warning: text, wait_short: text, facts: [text, text, text, text, text], job: { project: text } }
+    const rows = ['machine', 'job', 'queue'].flatMap(kind => Array.from({ length: 100 }, () => ({ ...row, kind })))
+    const log = Array.from({ length: 80 }, (_, index) => ({ ...row, id: `job-${index}`, badge: 'done' }))
+    const fleet = parseFleet({ rows, log })
+    assert.deepEqual([fleet?.history.length, fleet?.totals.history], [60, 80])
   })
 
   test('survives missing fields, wrong types and repeated names', () => {
@@ -350,7 +423,7 @@ test('finds the running copy of this plugin', () => {
 test('keeps the totals of lists it cuts', () => {
   const rows = ['machine', 'job', 'queue'].flatMap(kind => Array.from({ length: 130 }, () => ({ kind })))
   const fleet = parseFleet({ rows })
-  assert.deepEqual(fleet?.totals, { machines: 130, running: 130, queued: 130 })
+  assert.deepEqual(fleet?.totals, { machines: 130, running: 130, queued: 130, history: 0 })
   assert.equal(fleet?.queued.length, 50)
   assert.equal(parseAccounts({ rows })?.total, 390)
 })

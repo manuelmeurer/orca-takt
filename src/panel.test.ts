@@ -4,7 +4,7 @@ import { StubDocument, type StubElement } from './dom-stub'
 import { ago, memory } from './format'
 import { DEFAULTS, start } from './panel'
 import { parseAccounts, parseFleet } from './parse'
-import type { Accounts, Fleet, LogAnswer, ReadOptions, Snapshot } from './protocol'
+import type { Accounts, Fleet, FocusedProject, LogAnswer, ReadOptions, Snapshot } from './protocol'
 
 const fleet: Snapshot<Fleet> = { data: parseFleet(demoFleet), fetchedAt: 1, problem: null }
 const accounts: Snapshot<Accounts> = { data: parseAccounts(demoAccounts), fetchedAt: 1, problem: null }
@@ -37,10 +37,16 @@ async function show(answers: Answers = {}, { stored = new Map<string, string>(),
     log: async (id: string): Promise<LogAnswer> => ({ text: `log of ${id}`, isCut: false }),
     delay: async () => {}
   }
+  const focus = { project: null as FocusedProject | null, change: () => {} }
   const requests: string[] = []
   const page = new StubDocument()
   page.hidden = hidden
-  const request = async (name: 'fleet' | 'accounts' | 'log', { cached, id }: ReadOptions & { id?: string }) => {
+  const request = async (name: 'fleet' | 'accounts' | 'log' | 'project', input?: ReadOptions & { id?: string }) => {
+    const { cached, id } = input ?? {}
+    if (name === 'project') {
+      requests.push(name)
+      return focus.project
+    }
     if (name === 'log') {
       requests.push(`log ${id}`)
       return state.log(id ?? '')
@@ -59,7 +65,14 @@ async function show(answers: Answers = {}, { stored = new Map<string, string>(),
       getItem: (key: string) => stored.get(key) ?? null,
       setItem: (key: string, value: string) => stored.set(key, value)
     },
-    orca: { plugin: { request } }
+    orca: {
+      plugin: { request },
+      on: (event: string, handler: () => void) => {
+        assert.equal(event, 'workspace.changed')
+        focus.change = handler
+        return { dispose: () => {} }
+      }
+    }
   })
   stop?.()
   stop = start(TIMES).stop
@@ -92,7 +105,13 @@ async function show(answers: Answers = {}, { stored = new Map<string, string>(),
     state.fleet = { ...fleet, data: parseFleet(json) }
     await pause(130)
   }
-  return { page, state, stored, elements, text, find, toggle, open, labels, count, change }
+  /** Moves the focus in Orca to a workspace of this project. */
+  const focusOn = async (...names: string[]) => {
+    focus.project = names.length > 0 ? { names } : null
+    focus.change()
+    await pause(5)
+  }
+  return { page, state, stored, focusOn, elements, text, find, toggle, open, labels, count, change }
 }
 
 test('refreshes as often as documented', () => {
@@ -238,15 +257,31 @@ test('remembers the view, and switches it with the arrow keys', async () => {
   const press = (key: string) =>
     page.activeElement.onkeydown?.({ key, preventDefault: () => {} })
   find('button', 'Fleet').focus()
-  press('ArrowRight')
-  assert.equal(page.activeElement, find('button', 'Accounts'))
-  assert.equal(page.activeElement.getAttribute('aria-selected'), 'true')
-  assert.equal(stored.get('view'), 'accounts')
+  const isOn = (label: string) => {
+    assert.equal(page.activeElement, find('button', label))
+    assert.equal(page.activeElement.getAttribute('aria-selected'), 'true')
+    assert.equal(stored.get('view'), label.toLowerCase())
+  }
+  for (const [key, label] of [
+    ['ArrowRight', 'Accounts'],
+    ['ArrowRight', 'History'],
+    ['ArrowRight', 'Fleet'],
+    ['ArrowLeft', 'History'],
+    ['Home', 'Fleet'],
+    ['End', 'History'],
+    ['ArrowLeft', 'Accounts']
+  ] as const) {
+    press(key)
+    isOn(label)
+  }
   assert.equal(count('accounts'), 1)
 
   const again = await show({}, { stored })
   assert.ok(again.text().includes('Codex'))
   assert.equal(again.count('fleet'), 0)
+
+  const unknown = await show({}, { stored: new Map([['view', 'from-a-newer-version']]) })
+  assert.ok(unknown.text().includes('atlas'))
 })
 
 test('explains each problem, with and without old data', async () => {
@@ -401,7 +436,7 @@ function failing(title: string, id: string, minutesAgo: number, badge = 'failed'
 
 const answerWith = (...log: object[]) => ({ fleet: { ...fleet, data: parseFleet({ rows: [], log }) } })
 
-test('loads a log when its row is opened, and only once', async () => {
+test('loads a log when its row is opened, and forgets it when the row is closed', async () => {
   const { toggle, text, labels, count } = await show(answerWith(failing('Once', 'once-1', 5)))
   await pause(110)
   assert.equal(count('log once-1'), 0)
@@ -410,11 +445,14 @@ test('loads a log when its row is opened, and only once', async () => {
   await pause(5)
   assert.ok(text().includes('log of once-1'))
   assert.ok(labels().includes('End of the log of Once'))
-  toggle('Once')
-  toggle('Once')
   await pause(250)
   assert.ok(count('fleet') >= 3)
   assert.equal(count('log once-1'), 1)
+  toggle('Once')
+  toggle('Once')
+  assert.ok(text().includes('Loading the log…'))
+  await pause(5)
+  assert.equal(count('log once-1'), 2)
 })
 
 test('keeps the same log element through refreshes, which keeps its scroll position', async () => {
@@ -534,7 +572,7 @@ test('a job that fails while its row is open opens the row with its earlier fail
   row.setAttribute('open', '')
   row.ontoggle?.({ currentTarget: row })
   find('summary', 'Again').focus()
-  await change({ rows: [], log: [before, { ...job, badge: 'failed' }] })
+  await change({ rows: [], log: [before, { ...job, kind: 'recent', badge: 'failed' }] })
   assert.equal(page.activeElement, find('summary', 'failed 2×'))
   assert.ok(text().includes('log of again-2'))
   toggle('Again')
@@ -586,4 +624,227 @@ test('words how long ago something was', () => {
 
 test('words memory as Takt does', () => {
   assert.deepEqual([512, 4_096, 24_064].map(memory), ['512M', '4G', '23.5G'])
+})
+
+const inHistory = () => ({ stored: new Map([['view', 'history']]) })
+
+function logged(title: string, id: string, minutesAgo: number, badge = 'done', project = 'studio', requested_by = 'Claude Code') {
+  return { ...failing(title, id, minutesAgo, badge), kind: 'recent', hint: '3m00s', job: { project, requested_by } }
+}
+
+test('lists recent jobs one by one, with state, duration, time and machine', async () => {
+  const running = { ...logged('Nightly', 'h-run', 4, 'running'), hint: undefined }
+  const event = { kind: 'event', id: '3', title: 'atlas · image', detail: 'The disk is full', badge: 'failed', at: Date.now() }
+  const { find, elements, open, text, count } = await show(
+    answerWith(logged('Build', 'h-2', 5), logged('Build', 'h-1', 70, 'failed'), running, event),
+    inHistory()
+  )
+  const rows = elements().filter(element => element.tag === 'summary').map(element => element.textContent)
+  assert.deepEqual(rows, [
+    '–Nightlystudiorunning for 4m · mini',
+    '–atlas · imagemachine event just now',
+    '–Buildstudiodone 5m ago · mini3m00s',
+    '–Buildstudiofailed 1h ago · mini3m00s'
+  ])
+  assert.ok(text().includes('4 recent entries'))
+
+  open('Nightly')
+  assert.ok(text().includes('once it has ended'))
+  open('atlas · image')
+  assert.ok(text().includes('The disk is full'))
+  assert.ok(!elements().some(element => element.textContent === 'Copy log'))
+  open('done 5m ago')
+  await pause(5)
+  assert.ok(text().includes('log of h-2'))
+  assert.ok(text().includes('Requested by Claude Code'))
+  find('button', 'Copy log')
+  assert.equal(count('log h-run') + count('log 3'), 0)
+})
+
+test('polls the fleet, not the accounts, while the history shows', async () => {
+  const { count } = await show(answerWith(logged('Polled', 'polled-1', 5)), inHistory())
+  await pause(130)
+  assert.ok(count('fleet') >= 2)
+  assert.equal(count('accounts'), 0)
+})
+
+test('searches every field, combined with the filter for failures', async () => {
+  const { elements, find, text, page } = await show(
+    answerWith(
+      logged('Unit tests', 's-1', 1, 'done', 'web-shop'),
+      logged('Unit tests', 's-2', 2, 'lost', 'engine', 'sam'),
+      logged('Lint', 's-3', 3, 'failed', 'Engine')
+    ),
+    inHistory()
+  )
+  const input = find('input', '')
+  const ids = () => elements().filter(element => element.tag === 'summary').map(element => element.id)
+  const all = ['history-s-1#0', 'history-s-2#0', 'history-s-3#0']
+  const cases = [
+    ['UNIT', [0, 1]],
+    ['engine', [1, 2]],
+    ['Sam', [1]],
+    ['mini', [0, 1, 2]],
+    ['s-3', [2]],
+    ['  claude   lint ', [2]],
+    ['Claude Code · mini', [0, 2]],
+    ['#0', []]
+  ] as const
+  for (const [search, expected] of cases) {
+    input.type(search)
+    assert.deepEqual(ids(), expected.map(index => all[index]), search)
+    assert.ok(text().includes(`${expected.length} of 3 match`), search)
+  }
+  assert.ok(text().includes('No matching jobs'))
+  find('button', 'Failed').onclick?.()
+  assert.equal(find('button', 'Failed').getAttribute('aria-pressed'), 'true')
+  input.type('unit')
+  assert.deepEqual(ids(), [all[1]])
+  input.type('nothing like it')
+  find('button', 'Show all jobs').onclick?.()
+  assert.deepEqual(ids(), all)
+  assert.equal(input.value, '')
+  assert.equal(page.activeElement, input)
+  assert.ok(text().includes('3 recent jobs'))
+})
+
+test('typing survives refreshes: same element, focus and text, which no script writes', async () => {
+  const { find, page, count } = await show(answerWith(logged('Typed', 'typed-1', 5)), inHistory())
+  const input = find('input', '')
+  input.focus()
+  const writes = input.valueWrites
+  input.type('typ')
+  const before = count('fleet')
+  await pause(250)
+  assert.ok(count('fleet') > before)
+  assert.equal(find('input', ''), input)
+  assert.equal(page.activeElement, input)
+  assert.equal(input.value, 'typ')
+  assert.equal(input.valueWrites, writes)
+})
+
+test('says when there are no recent jobs', async () => {
+  const { text, elements } = await show(answerWith(), inHistory())
+  assert.ok(text().includes('No recent jobs'))
+  assert.ok(!elements().some(element => element.tag === 'input'))
+})
+
+test('a job opens apart in the failures and in the history, sharing its log', async () => {
+  const { page, find, open, toggle, count, text } = await show(answerWith(logged('Shared', 'shared-1', 5, 'failed')))
+  open('Shared')
+  await pause(5)
+  find('button', 'History').onclick?.()
+  const row = find('summary', 'Shared')
+  assert.equal(row.parent?.open, false)
+  open('Shared')
+  assert.ok(text().includes('log of shared-1'))
+  assert.equal(count('log shared-1'), 1)
+  row.focus()
+  await pause(130)
+  assert.equal(page.activeElement, row)
+
+  const everything = (element: StubElement): StubElement[] => [element, ...element.children.flatMap(everything)]
+  const ids = everything(page.body).flatMap(element => element.id || [])
+  assert.ok(ids.includes('log-history-shared-1#0'))
+  assert.deepEqual(ids.filter((id, index) => ids.indexOf(id) !== index), [])
+
+  toggle('Shared')
+  find('button', 'Fleet').onclick?.()
+  assert.equal(find('summary', 'Shared').parent?.open, true)
+  assert.ok(text().includes('log of shared-1'))
+  toggle('Shared')
+  toggle('Shared')
+  assert.equal(count('log shared-1'), 2)
+  toggle('Shared')
+})
+
+test('forgets a log when a search hides its row, or its job leaves the list', async () => {
+  const job = logged('Hidden', 'hidden-1', 5)
+  const { find, open, change, count } = await show(answerWith(job), inHistory())
+  open('Hidden')
+  await pause(5)
+  const input = find('input', '')
+  input.type('nothing')
+  assert.equal(count('log hidden-1'), 1)
+  input.type('')
+  assert.equal(count('log hidden-1'), 2)
+  await change({ rows: [], log: [] })
+  await change({ rows: [], log: [job] })
+  assert.equal(count('log hidden-1'), 3)
+})
+
+/** Two projects on one machine, in the queue, among the failures and in the history. */
+const twoProjects = () => {
+  const job = (kind: string, id: string, title: string, project: string) => ({ kind, id, title, machine: 'atlas', job: { project, cores: 4 } })
+  return {
+    fleet: {
+      ...fleet,
+      data: parseFleet({
+        rows: [
+          { kind: 'machine', title: 'atlas', cores: 8, meters: [{ name: 'CPU', used: 50 }] },
+          job('job', 'p-1', 'Shop tests', 'Web-Shop'),
+          job('job', 'p-2', 'Engine tests', 'engine'),
+          job('queue', 'p-3', 'Engine docs', 'engine'),
+          job('queue', 'p-4', 'Engine lint', 'engine')
+        ],
+        log: [
+          ...[1, 2, 3, 4, 5, 6].map(index => logged(`Engine ${index}`, `e-${index}`, index, 'failed', 'engine')),
+          logged('Shop build', 'shop-1', 50, 'failed', 'Web-Shop'),
+          { kind: 'event', id: '3', title: 'atlas · image', badge: 'failed', at: 1 }
+        ]
+      })
+    }
+  }
+}
+
+test("marks the focused project's jobs, and hides the others on request", async () => {
+  const { focusOn, find, elements, text, labels, stored } = await show(twoProjects())
+  const buttons = () => elements().filter(element => element.tag === 'button' && element.textContent === 'Only this project')
+  const marked = () =>
+    elements().filter(element => element.getAttribute('class')?.split(' ').includes('mine')).map(element => element.children[0]?.id)
+  assert.deepEqual([buttons().length, marked()], [0, []])
+  await focusOn('web shop', 'web-shop')
+  assert.equal(buttons()[0]?.getAttribute('aria-pressed'), 'false')
+  assert.deepEqual(marked(), ['job-p-1#0'])
+  assert.ok(!text().includes('Shop build'))
+
+  buttons()[0]?.onclick?.()
+  assert.equal(stored.get('only-this-project'), 'true')
+  for (const expected of ['Only jobs of Web-Shop', 'Shop tests', 'Shop build', '2 running · 2 queued'])
+    assert.ok(text().includes(expected), expected)
+  for (const hidden of ['Engine tests', 'Engine docs', 'Engine 1'])
+    assert.ok(!text().includes(hidden), hidden)
+  const lines = text().split('\n')
+  for (const note of ['1 job of another project is hidden', '2 jobs of other projects are hidden', '6 jobs of other projects are hidden'])
+    assert.ok(lines.includes(note), note)
+  assert.equal(find('header', 'Queued').textContent, 'Queued2')
+  assert.ok(labels().some(label => label.startsWith('CPU: 8 of 8 cores reserved') && label.includes('Engine tests 4')))
+
+  find('button', 'History').onclick?.()
+  assert.ok(text().includes('1 of 8 match'))
+  assert.ok(text().includes('6 jobs of other projects are hidden'))
+
+  const again = await show(twoProjects(), { stored })
+  assert.ok(again.text().includes('Engine 1'))
+  await again.focusOn('web-shop')
+  assert.ok(!again.text().includes('Engine 1'))
+  again.find('button', 'This project').onclick?.()
+  assert.ok(again.text().includes('Engine 1'))
+  assert.equal(stored.get('only-this-project'), 'false')
+})
+
+test('shows everything without a focused workspace, a match or an answer', async () => {
+  const stored = new Map([['only-this-project', 'true']])
+  const { focusOn, text } = await show(twoProjects(), { stored })
+  const isWhole = () => {
+    assert.ok(text().includes('Engine tests') && text().includes('Shop tests'))
+    assert.ok(!text().includes('this project') && !text().includes('hidden'))
+  }
+  isWhole()
+  await focusOn('unknown')
+  isWhole()
+  await focusOn('web-shop')
+  assert.ok(!text().includes('Engine tests'))
+  await focusOn()
+  isWhole()
 })

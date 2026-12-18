@@ -1,18 +1,22 @@
 import { view, type Child, type View } from './dom'
-import { ago, join, memory } from './format'
+import { ago, join, memory, since } from './format'
 import { logView, type LogTools } from './log-view'
-import { note } from './parts'
-import type { Failure, Job } from './protocol'
+import { note, tone } from './parts'
+import type { Failure, HistoryEntry, Job } from './protocol'
+import { hiddenNote, inScope, type Scope } from './this-project'
+
+const SHOWN_FAILURES = 5
 
 /** By key, as a job's row is drawn anew when it goes from the queue to a machine, or fails. */
 const openJobs = new Set<string>()
 
-/** Whether the row above already says all of it. A failed job's row does not name its size. */
-function repeatsRow(text: string, { project, machine, cores, memory: megabytes }: Job, isFailed: boolean): boolean {
-  const said = isFailed
-    ? [project, machine]
+/** Whether the row above already says all of it. The row of a logged job does not name its size. */
+function repeatsRow(text: string, { project, requestedBy, machine, cores, memory: megabytes }: Job, isLogged: boolean): boolean {
+  const said = isLogged
+    ? [project, requestedBy, machine]
     : [
         project,
+        requestedBy,
         'Reserved',
         'Asked',
         cores !== undefined && `${cores} cores`,
@@ -22,17 +26,28 @@ function repeatsRow(text: string, { project, machine, cores, memory: megabytes }
   return text.split(' · ').every(part => said.includes(part.replace(/ (reserved|asked)$/, '')))
 }
 
-/** A failed job's own part: its key lasts when a newer failure joins, and it is told when its row opens or closes. */
-type FailedPart = { key: string; content: (isOpen: boolean) => Child[]; onToggle: () => void }
+/** What the row of a job from Takt's log has of its own. */
+type LoggedPart = {
+  rowKey: string
+  /** The row is open if one of these is in `openJobs`. */
+  keys: string[]
+  elementId: string
+  /** For a row that does not say it all. */
+  state?: string
+  tone: string
+  content: (isOpen: boolean) => Child[]
+  onToggle: () => void
+}
 
-function jobRow(job: Job, columns: Child[], failed?: FailedPart): View {
-  const isFailed = failed !== undefined
-  const rowKey = failed?.key ?? job.key
-  const { key, title, priority, project, badge, at, warning, waitShort, detail, facts } = job
-  const reason = isFailed ? undefined : (waitShort ?? warning)
-  const details = [...new Set([detail ?? '', ...facts])].filter(text => text && !repeatsRow(text, job, isFailed))
-  // A job that fails while its row is open keeps it open, also in a row with earlier failures.
-  const keys = [rowKey, key]
+function jobRow(job: Job, columns: Child[], scope: Scope | null, logged?: LoggedPart): View {
+  const { key, title, priority, project, requestedBy, warning, waitShort, detail, facts } = job
+  const { rowKey, keys, elementId } = logged ?? { rowKey: key, keys: [key], elementId: `job-${key}` }
+  const reason = logged ? undefined : (waitShort ?? warning)
+  const details = [...new Set([detail ?? '', ...facts])].filter(
+    text => text && !repeatsRow(text, job, logged !== undefined)
+  )
+  // Nothing to tell apart while the others are hidden.
+  const isMarked = scope !== null && !scope.isOnly && scope.has(job)
   const isOpen = keys.some(name => openJobs.has(name))
   if (isOpen)
     keys.forEach(name => openJobs.add(name))
@@ -42,7 +57,7 @@ function jobRow(job: Job, columns: Child[], failed?: FailedPart): View {
     view(
       'details',
       {
-        class: isFailed ? 'job failed' : 'job',
+        class: ['job', logged && `logged ${logged.tone}`, isMarked && 'mine'].filter(Boolean).join(' '),
         'data-priority': priority,
         open: isOpen,
         ontoggle: event => {
@@ -55,18 +70,19 @@ function jobRow(job: Job, columns: Child[], failed?: FailedPart): View {
               openJobs.add(name)
             else
               openJobs.delete(name)
-          failed?.onToggle()
+          logged?.onToggle()
         }
       },
       view(
         'summary',
-        { id: `job-${key}` },
+        { id: elementId },
         view('span', { class: 'priority' }, priority ?? '–'),
         view(
           'span',
           { class: 'name', title },
           view('b', {}, title),
-          project ? view('span', { class: 'project' }, project) : null
+          project ? view('span', { class: 'project' }, project) : null,
+          isMarked ? view('span', { class: 'unseen' }, 'this project') : null
         ),
         ...columns,
         reason ? view('span', { class: 'reason', title: reason }, reason) : null
@@ -74,10 +90,11 @@ function jobRow(job: Job, columns: Child[], failed?: FailedPart): View {
       view(
         'div',
         { class: 'more' },
-        isFailed ? note(join(badge ?? 'failed', at !== undefined && `ended ${ago(at)}`), 'state danger') : null,
+        note(logged?.state, 'state'),
         warning !== reason ? note(warning, 'warning-text') : null,
+        note(requestedBy && `Requested by ${requestedBy}`),
         details.map((text, index) => view('p', { key: `${index}` }, text)),
-        ...(failed?.content(isOpen) ?? [])
+        ...(logged?.content(isOpen) ?? [])
       )
     )
   )
@@ -100,17 +117,24 @@ function time(text: string | undefined): View {
   return view('span', { class: 'number time' }, text?.replace(/^wait /, '') ?? '')
 }
 
-function sizedJobs(label: string, jobs: Job[]): View {
-  const rows = jobs.map(job => jobRow(job, [...size(job), time(job.hint)]))
-  return view('ul', { class: 'jobs', 'aria-label': label }, rows)
+function jobList(label: string, rows: View[]): View | null {
+  return rows.length > 0 ? view('ul', { class: 'jobs', 'aria-label': label }, rows) : null
 }
 
-export function runningJobs(jobs: Job[]): View | null {
-  return jobs.length > 0 ? sizedJobs('Running jobs', jobs) : null
+function sizedJobs(label: string, jobs: Job[], scope: Scope | null): Child[] {
+  const shown = inScope(jobs, scope)
+  return [
+    jobList(label, shown.map(job => jobRow(job, [...size(job), time(job.hint)], scope))),
+    hiddenNote(jobs.length - shown.length)
+  ]
 }
 
-export function queuedJobs(jobs: Job[]): View {
-  return sizedJobs('Queued jobs', jobs)
+export function runningJobs(jobs: Job[], scope: Scope | null): Child[] {
+  return sizedJobs('Running jobs', jobs, scope)
+}
+
+export function queuedJobs(jobs: Job[], scope: Scope | null): Child[] {
+  return sizedJobs('Queued jobs', jobs, scope)
 }
 
 /** "failed 5m ago" for one, "lost 1×, failed 2× · 5m ago" for several. */
@@ -126,28 +150,73 @@ function stateAt(state: string, at: number | undefined): string {
   return at === undefined ? state : `${state} ${ago(at)}`
 }
 
-function earlierFailures({ states, earlier }: Failure): View | null {
+function failureCount({ states }: Failure): number {
+  return states.reduce((sum, { count }) => sum + count, 0)
+}
+
+function earlierFailures(failure: Failure): View | null {
+  const { earlier } = failure
   if (earlier.length === 0)
     return null
-  const hidden = states.reduce((sum, { count }) => sum + count, 0) - 1 - earlier.length
+  const hidden = failureCount(failure) - 1 - earlier.length
   const times = earlier.map(({ state, at }) => stateAt(state, at)).join(', ')
   return note(`Before that: ${times}${hidden > 0 ? ` and ${hidden} more` : ''}`)
 }
 
-export function failedJobs(failures: Failure[], tools: LogTools): View {
-  const rows = failures.map(failure => {
-    const { id, group, machine } = failure
-    return jobRow(failure, [view('span', { class: 'when' }, join(when(failure), machine))], {
-      key: group,
+function whenAndWhere(text: string, machine: string | undefined): View {
+  return view('span', { class: 'when' }, join(text, machine))
+}
+
+export function failedJobs(failures: Failure[], tools: LogTools, scope: Scope | null): Child[] {
+  const ofProject = inScope(failures, scope)
+  const rows = ofProject.slice(0, SHOWN_FAILURES).map(failure => {
+    const { key, group, machine, badge, at } = failure
+    return jobRow(failure, [whenAndWhere(when(failure), machine)], scope, {
+      // Lasts when a newer failure joins.
+      rowKey: group,
+      // A job that fails while its row is open keeps it open, also in a row with earlier failures.
+      keys: [group, key],
+      elementId: `job-${key}`,
+      state: join(badge ?? 'failed', at !== undefined && `ended ${ago(at)}`),
+      tone: 'danger',
       // A closed row asks for no log, which may hold secrets.
-      content: isOpen => [earlierFailures(failure), isOpen ? logView(failure, tools) : null],
-      onToggle: () => {
-        // On opening too: it may have failed after the row was closed.
-        if (id)
-          tools.logs.retry(id)
-        tools.redraw()
-      }
+      content: isOpen => [earlierFailures(failure), isOpen ? logView(failure, `log-${group}`, tools) : null],
+      onToggle: tools.redraw
     })
   })
-  return view('ul', { class: 'jobs', 'aria-label': 'Recent failures' }, rows)
+  const hidden = failures.filter(failure => !ofProject.includes(failure))
+  return [
+    jobList('Recent failures', rows),
+    hiddenNote(hidden.reduce((sum, failure) => sum + failureCount(failure), 0))
+  ]
+}
+
+/** Takt gives an unfinished job the time it started, or was queued. */
+function historyState({ kind, badge, at }: HistoryEntry): string {
+  if (kind === 'event')
+    return stateAt('machine event', at)
+  if (kind === 'ended')
+    return stateAt(badge ?? 'ended', at)
+  const state = badge ?? 'not finished'
+  return at === undefined ? state : `${state} for ${since(at)}`
+}
+
+/** Open rows here and in the fleet's lists don't affect each other, also for the same job. */
+export function historyJobs(entries: HistoryEntry[], tools: LogTools, scope: Scope | null): View | null {
+  const rows = entries.map(entry => {
+    const { key, kind, badge, hint, machine } = entry
+    const rowKey = `history-${key}`
+    return jobRow(entry, [whenAndWhere(historyState(entry), machine), time(hint)], scope, {
+      rowKey,
+      keys: [rowKey],
+      elementId: rowKey,
+      tone: kind === 'event' ? 'warning' : tone(badge),
+      content: isOpen => [
+        kind === 'unfinished' ? note('Its log can be read here once it has ended.') : null,
+        kind === 'ended' && isOpen ? logView(entry, `log-${rowKey}`, tools) : null
+      ],
+      onToggle: tools.redraw
+    })
+  })
+  return jobList('Recent jobs', rows)
 }

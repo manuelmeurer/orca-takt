@@ -6,6 +6,9 @@ What users notice, newest first. Each version's entry is also its GitHub release
 
 - Expand a recent failure to see the end of its log, without opening a terminal. Colors and progress bars are cleaned up, and buttons copy the log or the job's ID.
 - Repeated failures of the same job on the same machine now share one row, such as "failed 2× · 18m ago", so they no longer push other failures out of the list.
+- The new History tab lists Takt's recent jobs, with a search, a filter for failed ones, and their logs.
+- Jobs of the project you are working on in Orca stand out, and one press hides the others.
+- A job's details say who asked for it, such as "Requested by Claude Code".
 
 ## 0.1.0 (2026-12-18)
 

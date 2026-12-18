@@ -2,9 +2,11 @@ import { accountsView } from './accounts-view'
 import { createCopier } from './copy'
 import { draw, view, type Child, type View } from './dom'
 import { fleetView } from './fleet-view'
+import { historyView } from './history-view'
 import { createLogs } from './logs'
 import { polled } from './parts'
 import { createPoll, type Poll } from './poll'
+import { createThisProject } from './this-project'
 
 export const DEFAULTS = {
   fleetMs: 2_000,
@@ -21,12 +23,14 @@ export const DEFAULTS = {
 const STORED_VIEW = 'view'
 const TABS = [
   { name: 'fleet', label: 'Fleet' },
-  { name: 'accounts', label: 'Accounts' }
+  { name: 'accounts', label: 'Accounts' },
+  { name: 'history', label: 'History' }
 ] as const
 type Name = (typeof TABS)[number]['name']
 
 function storedView(): Name {
-  return localStorage.getItem(STORED_VIEW) === 'accounts' ? 'accounts' : 'fleet'
+  const stored = localStorage.getItem(STORED_VIEW)
+  return TABS.find(({ name }) => name === stored)?.name ?? 'fleet'
 }
 
 function liveDot({ snapshot, old }: Poll<unknown>): View {
@@ -56,7 +60,7 @@ export function start(overrides: Partial<typeof DEFAULTS> = {}): { stop(): void 
     ...shared,
     everyMs: fleetMs,
     request: cached => orca.plugin.request('fleet', { cached }, { timeoutMs }),
-    isSelected: () => selected === 'fleet'
+    isSelected: () => selected !== 'accounts'
   })
   const accounts = createPoll({
     ...shared,
@@ -73,6 +77,11 @@ export function start(overrides: Partial<typeof DEFAULTS> = {}): { stop(): void 
     copier: createCopier({ noticeMs, onChange: render }),
     redraw: render
   }
+  const filter = { search: '', isFailedOnly: false }
+  const thisProject = createThisProject({
+    request: () => orca.plugin.request('project', undefined, { timeoutMs }),
+    onChange: render
+  })
 
   function tick(): void {
     void fleet.tick()
@@ -91,8 +100,10 @@ export function start(overrides: Partial<typeof DEFAULTS> = {}): { stop(): void 
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(key))
       return
     event.preventDefault()
-    const toFirst = key === 'Home' || (key !== 'End' && selected === 'accounts')
-    select(toFirst ? 'fleet' : 'accounts')
+    const last = TABS.length - 1
+    const index = TABS.findIndex(({ name }) => name === selected)
+    const next = { Home: 0, End: last, ArrowLeft: index - 1, ArrowRight: (index + 1) % TABS.length }[key] ?? index
+    select((TABS.at(next) ?? TABS[0]).name)
     document.getElementById(`${selected}-tab`)?.focus()
   }
 
@@ -126,15 +137,19 @@ export function start(overrides: Partial<typeof DEFAULTS> = {}): { stop(): void 
         'header',
         { class: 'top' },
         view('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Takt views' }, ...tabs),
-        liveDot(selected === 'fleet' ? fleet : accounts)
+        liveDot(selected === 'accounts' ? accounts : fleet)
       ),
-      tabPanel('fleet', polled(fleet, data => fleetView(data, tools))),
-      tabPanel('accounts', polled(accounts, accountsView))
+      tabPanel('fleet', polled(fleet, data => fleetView(data, tools, thisProject.scope(data)))),
+      tabPanel('accounts', polled(accounts, accountsView)),
+      tabPanel('history', polled(fleet, data => historyView(data, filter, tools, thisProject.scope(data))))
     ])
+    tools.logs.forgetUnread()
   }
 
   document.addEventListener('visibilitychange', tick)
   render()
+  // Also comes once right away. Without the capability it never does.
+  const focus = orca.on('workspace.changed', () => void thisProject.read())
   void fleet.prime()
   void accounts.prime()
   tick()
@@ -144,6 +159,7 @@ export function start(overrides: Partial<typeof DEFAULTS> = {}): { stop(): void 
     stop() {
       isStopped = true
       clearInterval(timer)
+      focus.dispose()
       document.removeEventListener('visibilitychange', tick)
     }
   }

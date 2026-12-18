@@ -3,6 +3,7 @@ import { join, memory, percent } from './format'
 import { runningJobs } from './jobs'
 import { note, tone } from './parts'
 import type { Gpu, Job, Machine, Meter, Stat } from './protocol'
+import type { Scope } from './this-project'
 
 /** Percentages stack on one baseline; rates, such as read and write, grow up and down from it. */
 function history({ name, value, samples }: Stat): View | null {
@@ -159,7 +160,7 @@ function brief(meters: Meter[]): View | null {
   return readings.length > 0 ? view('span', { class: 'brief' }, readings) : null
 }
 
-export function machineSection(machine: Machine, jobs: Job[], open: boolean): View {
+export function machineSection(machine: Machine, jobs: Job[], open: boolean, scope: Scope | null): View {
   const { key, title, badge, os, warning, meters, gpus, stats } = machine
   const isReady = tone(badge) === 'good'
   return view(
@@ -186,6 +187,6 @@ export function machineSection(machine: Machine, jobs: Job[], open: boolean): Vi
       )
     ),
     note(warning, 'warning-text'),
-    runningJobs(jobs)
+    runningJobs(jobs, scope)
   )
 }

@@ -2,7 +2,7 @@ import type { Copier } from './copy'
 import { view, type Child, type View } from './dom'
 import type { Logs } from './logs'
 import { note, problemTitle } from './parts'
-import type { Failure, LogAnswer } from './protocol'
+import type { LogAnswer, LoggedJob } from './protocol'
 
 export type LogTools = { logs: Logs; copier: Copier; redraw: () => void }
 
@@ -35,8 +35,8 @@ function content(log: LogAnswer | null): Child[] {
   ]
 }
 
-/** The end of the log and what to copy. The ids let a newer failure's log take over the focus. */
-export function logView({ id, group, title }: Failure, { logs, copier }: LogTools): View | null {
+/** The end of the log and what to copy. `elementId` lets a newer failure's log take over the focus. */
+export function logView({ id, title }: LoggedJob, elementId: string, { logs, copier }: LogTools): View | null {
   if (!id)
     return null
   const log = logs.read(id)
@@ -49,7 +49,7 @@ export function logView({ id, group, title }: Failure, { logs, copier }: LogTool
     log && !log.problem && log.isCut ? note('Earlier lines are left out.') : null,
     view(
       'div',
-      { key: id, id: `log-${group}`, class: 'output', role: 'region', tabindex: 0, 'aria-label': `End of the log of ${title}` },
+      { key: id, id: elementId, class: 'output', role: 'region', tabindex: 0, 'aria-label': `End of the log of ${title}` },
       ...content(log)
     ),
     view(

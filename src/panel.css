@@ -109,7 +109,7 @@ summary::-webkit-details-marker {
 
 .tabs button {
   flex: 1;
-  padding: 3px 8px;
+  padding: 3px 6px;
   border: 0;
   border-radius: 6px;
   background: none;
@@ -577,8 +577,25 @@ small {
   background: var(--row);
 }
 
-.job.failed {
+.job.danger {
   --color: var(--danger);
+}
+
+.job.mine {
+  background: color-mix(in srgb, var(--blue) 13%, var(--background));
+}
+
+.job.mine summary:hover {
+  background: color-mix(in srgb, var(--blue) 20%, var(--background));
+}
+
+.mine .project {
+  color: var(--text);
+  font-weight: 550;
+}
+
+.hidden-jobs {
+  margin-top: 3px;
 }
 
 .job summary {
@@ -652,14 +669,20 @@ small {
   white-space: nowrap;
 }
 
-.failed summary {
+/* Only the history has a fourth column, which says how long the job ran. */
+.logged summary {
   grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-auto-columns: 3.9em;
 }
 
-.failed .when {
+.logged .time {
+  grid-area: 1 / 4;
+}
+
+.logged .when {
   max-width: 45vw;
   overflow: hidden;
-  color: var(--danger);
+  color: var(--tone);
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -729,6 +752,11 @@ pre {
   border-color: var(--muted);
 }
 
+.actions [aria-pressed='true'] {
+  border-color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 18%, var(--background));
+}
+
 .actions [aria-disabled] {
   border-color: var(--line);
   color: var(--muted);
@@ -737,6 +765,39 @@ pre {
 
 .result {
   color: var(--tone);
+}
+
+.filters {
+  margin-top: 8px;
+  font-size: 11px;
+}
+
+/* History */
+
+.search {
+  width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--row);
+  color: var(--text);
+  font: inherit;
+}
+
+.search::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+.search ~ .jobs,
+.filters ~ .hidden-jobs {
+  margin-top: 8px;
+}
+
+.empty .actions {
+  justify-content: center;
+  margin-top: 8px;
+  font-size: 11px;
 }
 
 /* Accounts */
@@ -876,13 +937,18 @@ pre {
     gap: 0 5px;
   }
 
-  .job.failed summary {
+  .job.logged summary {
     grid-template-columns: auto minmax(0, 1fr);
+    grid-auto-columns: auto;
   }
 
-  .failed .when {
-    grid-column: 2;
+  .logged .when {
+    grid-area: 2 / 2;
     max-width: none;
+  }
+
+  .logged .time {
+    grid-area: 1 / 3;
   }
 
   .stats li {

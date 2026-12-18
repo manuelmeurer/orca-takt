@@ -5,7 +5,7 @@ type Prop = string | number | boolean | undefined | ((event: Event) => void)
 type Props = { key?: string; [name: string]: Prop }
 export type View = { tag: string; props: Props; content: string | Child[] }
 /** An empty child keeps its place, so that its siblings stay the same elements when it appears. */
-export type Child = View | View[] | null | undefined | false
+export type Child = View | Child[] | null | undefined | false
 
 export function view(tag: string, props: Props = {}, ...content: [string] | Child[]): View {
   const [first] = content
@@ -30,7 +30,12 @@ function setProp(element: Element, name: string, value: Prop): void {
     return
   if (name.startsWith('on'))
     Object.assign(element, { [name]: value ?? null })
-  else if (value === undefined || value === false)
+  else if (name === 'value') {
+    // The attribute is only the initial text. Writing the text that is there would move the caret.
+    const input = element as HTMLInputElement
+    if (input.value !== value)
+      input.value = String(value ?? '')
+  } else if (value === undefined || value === false)
     element.removeAttribute(name)
   else
     element.setAttribute(name, value === true ? '' : String(value))

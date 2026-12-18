@@ -1,5 +1,5 @@
 // Takes from Takt's JSON only what the panel shows. Every field may be missing or of another type.
-import type { Account, Accounts, Failure, Fleet, Gpu, Job, Machine, Meter, Stat } from './protocol'
+import type { Account, Accounts, Failure, Fleet, Gpu, HistoryEntry, Job, LoggedJob, Machine, Meter, Stat } from './protocol'
 
 type Json = Record<string, unknown>
 
@@ -10,7 +10,11 @@ const MAX_ACCOUNTS = 20
 const MAX_PARTS = 6
 const MAX_MARKERS = 4
 const MAX_SAMPLES = 20
-const MAX_FAILURES = 5
+/** More than the panel shows at once, as it may leave out those of other projects. */
+const MAX_FAILURES = 12
+const MAX_HISTORY = 60
+/** Leaves room for what src/takt.ts adds. */
+const MAX_BYTES = 1_040_000
 const MAX_EARLIER = 4
 const MAX_TEXT = 160
 const MAX_LABEL = 40
@@ -18,11 +22,11 @@ const MAX_FACT = 80
 /** Names a reset for every limit. */
 const MAX_TOOLTIP = 300
 
-function isObject(value: unknown): value is Json {
+export function isObject(value: unknown): value is Json {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function text(value: unknown, length = MAX_TEXT): string | undefined {
+export function text(value: unknown, length = MAX_TEXT): string | undefined {
   if (typeof value !== 'string')
     return undefined
   // JSON spells out each control character in six bytes.
@@ -30,7 +34,7 @@ function text(value: unknown, length = MAX_TEXT): string | undefined {
 }
 
 /** A text that belongs on one line with others. */
-function label(value: unknown): string | undefined {
+export function label(value: unknown): string | undefined {
   return text(value, MAX_LABEL)
 }
 
@@ -39,12 +43,12 @@ function number(value: unknown): number | undefined {
 }
 
 /** A size or an amount: zero or more. */
-function amount(value: unknown): number | undefined {
+export function amount(value: unknown): number | undefined {
   const parsed = number(value)
   return parsed === undefined || parsed < 0 ? undefined : parsed
 }
 
-function objects(value: unknown): Json[] {
+export function objects(value: unknown): Json[] {
   return Array.isArray(value) ? value.filter(isObject) : []
 }
 
@@ -151,7 +155,18 @@ function machine(row: Json, jobs: Json[]): Omit<Machine, 'key'> {
   })
 }
 
+/** `who` is "Claude · web-shop", and only the project for a job without a requester. */
+function requester(row: Json, project: string | undefined): string | undefined {
+  const named = isObject(row.job) ? text(row.job.requested_by, MAX_FACT) : undefined
+  const who = text(row.who, MAX_FACT)
+  return named ?? (who === project ? undefined : who?.replace(` · ${project}`, ''))
+}
+
 function job(row: Json): Omit<Job, 'key'> {
+  const project = isObject(row.job) ? label(row.job.project) : undefined
+  const requestedBy = requester(row, project)
+  const id = text(row.id, MAX_FACT)
+  const requesterAndId = text(`${requestedBy} · ${id}`, MAX_FACT)
   return compact({
     ...entry(row),
     // Says what the other fields do.
@@ -159,10 +174,11 @@ function job(row: Json): Omit<Job, 'key'> {
     ...size(row),
     machine: text(row.machine),
     priority: label(row.priority),
-    project: (isObject(row.job) ? label(row.job.project) : undefined) ?? label(row.who),
+    project,
+    requestedBy,
     waitShort: text(row.wait_short),
     at: number(row.at),
-    facts: texts(row.facts)
+    facts: texts(row.facts).map(fact => (id && fact === requesterAndId ? id : fact))
   })
 }
 
@@ -182,9 +198,36 @@ function list<Item>(rows: Json[], limit: number, parse: (row: Json) => Item): (I
   })
 }
 
-function isFailure(row: Json): boolean {
-  const badge = label(row.badge)
-  return badge ? badge === 'failed' || badge === 'lost' : (number(row.exit_code) ?? 0) !== 0
+const FAILED = ['failed', 'lost']
+const ENDED = [...FAILED, 'done', 'cancelled']
+
+function jobState(row: Json): string | undefined {
+  return label(row.badge) ?? (number(row.exit_code) ? 'failed' : undefined)
+}
+
+function entryKind(row: Json): HistoryEntry['kind'] {
+  if (row.kind !== undefined && row.kind !== 'recent')
+    return 'event'
+  return ENDED.includes(jobState(row) ?? '') ? 'ended' : 'unfinished'
+}
+
+export function isFailure(row: Json): boolean {
+  return entryKind(row) === 'ended' && FAILED.includes(jobState(row) ?? '')
+}
+
+function loggedJob(row: Json): Omit<LoggedJob, 'key'> {
+  return compact({
+    ...job(row),
+    // Says what the other fields do, except for a machine event.
+    detail: entryKind(row) === 'event' ? text(row.detail) : undefined,
+    waitShort: undefined,
+    badge: jobState(row),
+    id: jobId(row.id)
+  })
+}
+
+function historyEntry(row: Json): Omit<HistoryEntry, 'key'> {
+  return { ...loggedJob(row), kind: entryKind(row) }
 }
 
 /** Starts with a letter or digit, so that takt can't take it for an option. */
@@ -195,7 +238,7 @@ function jobId(value: unknown): string | undefined {
 /** Takes rows from newest to oldest. Jobs without a title may have nothing in common, so they stay apart. */
 function failures(rows: Json[]): Failure[] {
   const groups = new Map<string, Failure>()
-  const jobs = list(rows, rows.length, row => ({ ...job(row), id: jobId(row.id), isNamed: text(row.title) !== undefined }))
+  const jobs = list(rows, rows.length, row => ({ ...loggedJob(row), isNamed: text(row.title) !== undefined }))
   for (const { isNamed, ...item } of jobs) {
     const group = JSON.stringify(isNamed ? [item.title, item.project, item.machine] : [item.key])
     const state = item.badge ?? 'failed'
@@ -215,6 +258,21 @@ function failures(rows: Json[]): Failure[] {
   return [...groups.values()].slice(0, MAX_FAILURES)
 }
 
+function byteLength(value: unknown): number {
+  return new TextEncoder().encode(JSON.stringify(value)).length
+}
+
+/** The first items that fit. All do, unless most texts are as long as the limits above allow. */
+function fitting<Item>(items: Item[], maxBytes: number): Item[] {
+  let left = maxBytes
+  const end = items.findIndex(item => {
+    // And its comma.
+    left -= byteLength(item) + 1
+    return left < 0
+  })
+  return end < 0 ? items : items.slice(0, end)
+}
+
 function isAnswer(json: unknown): json is Json {
   return isObject(json) && (Array.isArray(json.rows) || typeof json.summary === 'string')
 }
@@ -227,18 +285,22 @@ export function parseFleet(json: unknown): Fleet | null {
   const machines = ofKind('machine')
   const running = ofKind('job')
   const queued = ofKind('queue')
-  const failed = objects(json.log)
-    .filter(isFailure)
-    .sort((first, second) => (number(second.at) ?? 0) - (number(first.at) ?? 0))
-  return compact({
+  const log = objects(json.log).sort((first, second) => (number(second.at) ?? 0) - (number(first.at) ?? 0))
+  const isUnfinished = (row: Json) => entryKind(row) === 'unfinished'
+  const history = [...log.filter(isUnfinished), ...log.filter(row => !isUnfinished(row))]
+  const fleet = {
     summary: text(json.summary),
     wait: text(json.wait),
     empty: text(json.empty),
-    totals: { machines: machines.length, running: running.length, queued: queued.length },
+    totals: { machines: machines.length, running: running.length, queued: queued.length, history: history.length },
     machines: list(machines, MAX_MACHINES, row => machine(row, running)),
     running: list(running, MAX_JOBS, job),
     queued: list(queued, MAX_JOBS, job),
-    failures: failures(failed)
+    failures: failures(log.filter(isFailure))
+  }
+  return compact({
+    ...fleet,
+    history: fitting(list(history, MAX_HISTORY, historyEntry), MAX_BYTES - byteLength(fleet))
   })
 }
 

@@ -20,7 +20,7 @@ const NOT_FOUND = 3
 export type Takt = {
   fleet(options?: ReadOptions): Promise<Snapshot<Fleet>>
   accounts(options?: ReadOptions): Promise<Snapshot<Accounts>>
-  /** Only of a failure in the last fleet reading. `id` comes from the panel and may be anything. */
+  /** Only of a finished job in the last fleet reading. `id` comes from the panel and may be anything. */
   log(id: unknown): Promise<LogAnswer>
 }
 
@@ -85,13 +85,15 @@ export function createTakt(overrides: Partial<RunOptions> = {}): Takt {
 
   async function log(id: unknown): Promise<LogAnswer> {
     const { data, problem: unread } = await fleet({ cached: true })
-    // Just after the worker started: the panel may still list failures from before.
+    // Just after the worker started: the panel may still list jobs from before.
     if (!data)
       return { problem: unread ?? { kind: 'timeout', message: 'Its jobs have not been read yet.' } }
-    const failure = data.failures.find(job => job.id !== undefined && job.id === id)
-    if (!failure?.id)
+    // A long history may be cut before it reaches a failure that is still listed.
+    const ended = [...data.history.filter(({ kind }) => kind === 'ended'), ...data.failures]
+    const job = ended.find(entry => entry.id !== undefined && entry.id === id)
+    if (!job?.id)
       return { problem: { kind: 'gone' } }
-    const result = await runTail(['logs', failure.id], { ...options, maxBytes: MAX_LOG_BYTES })
+    const result = await runTail(['logs', job.id], { ...options, maxBytes: MAX_LOG_BYTES })
     if (!result)
       return { problem: { kind: 'missing' } }
     if (result.error?.code === NOT_FOUND)

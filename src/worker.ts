@@ -1,4 +1,5 @@
 import type { OrcaWorkerApi } from 'orca/worker'
+import { createProjectReader } from './focused-project'
 import { openPanel } from './open-panel'
 import type { Fleet, Problem, Snapshot } from './protocol'
 import { createTakt, type Takt } from './takt'
@@ -87,6 +88,7 @@ export function start(
   orca.panels.handle('fleet', input => (input?.cached ? takt.fleet(input) : refreshFleet()))
   orca.panels.handle('accounts', input => takt.accounts(input))
   orca.panels.handle('log', input => takt.log(input?.id))
+  orca.panels.handle('project', createProjectReader(orca))
   orca.commands.register('open', async () => {
     try {
       await open()

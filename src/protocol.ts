@@ -50,19 +50,28 @@ export type Job = Entry & {
   machine?: string
   priority?: string
   project?: string
+  /** The agent or person who asked for it. */
+  requestedBy?: string
   cores?: number
   /** MB */
   memory?: number
   waitShort?: string
-  /** When it ended, ms since the epoch. */
+  /** When it ended, ms since the epoch. In the history, when an unfinished job started or was queued. */
   at?: number
   facts: string[]
 }
 
-/** Failures with the same title, project and machine: the newest one, with what came before it. */
-export type Failure = Job & {
+/** From Takt's log of recent jobs. */
+export type LoggedJob = Job & {
   /** What its log is asked for with. Missing if Takt gave none that is safe to pass on. */
   id?: string
+}
+
+/** Takt logs running and queued jobs too, and what happened to machines. */
+export type HistoryEntry = LoggedJob & { kind: 'ended' | 'unfinished' | 'event' }
+
+/** Failures with the same title, project and machine: the newest one, with what came before it. */
+export type Failure = LoggedJob & {
   /** Unique within the list, and the same when a newer failure joins. */
   group: string
   /** Of all its failures, the newest one's state first. */
@@ -77,12 +86,17 @@ export type Fleet = {
   /** Takt's own hint for an empty list. */
   empty?: string
   /** Before long lists are cut. */
-  totals: { machines: number; running: number; queued: number }
+  totals: { machines: number; running: number; queued: number; history: number }
   machines: Machine[]
   running: Job[]
   queued: Job[]
   failures: Failure[]
+  /** Unfinished jobs, then the rest from newest to oldest. */
+  history: HistoryEntry[]
 }
+
+/** Takt names a job's project after its repository's folder, so one of these names is likely Takt's. */
+export type FocusedProject = { names: string[] }
 
 export type Account = Entry & { provider?: string; meters: Meter[] }
 
@@ -107,7 +121,7 @@ export type Snapshot<Data> = {
   problem: Problem | null
 }
 
-/** The end of a job's log, as plain text. `gone`: Takt does not know the job, or no longer lists its failure. */
+/** The end of a job's log, as plain text. `gone`: Takt does not know the job, or no longer lists it as finished. */
 export type LogAnswer =
   | { text: string; isCut: boolean; problem?: undefined }
   | { problem: { kind: Problem['kind'] | 'gone'; message?: string } }
@@ -119,6 +133,8 @@ declare module 'orca' {
   interface PluginRequests {
     fleet: { input: ReadOptions | undefined; output: Snapshot<Fleet> }
     accounts: { input: ReadOptions | undefined; output: Snapshot<Accounts> }
+    /** Null when no workspace is focused, or when the plugin may not read workspaces. */
+    project: { input: undefined; output: FocusedProject | null }
     log: { input: { id: string }; output: LogAnswer }
   }
 }

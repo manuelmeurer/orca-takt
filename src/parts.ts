@@ -60,12 +60,12 @@ function problemNotice({ problem, data, fetchedAt }: Snapshot<unknown>): View | 
 }
 
 /** The problem or the data's age, if it matters, above the last good data; a placeholder before the first answer. */
-export function polled<Data>({ snapshot, old }: Poll<Data>, render: (data: Data) => Child[]): Child[] {
+export function polled<Data>({ snapshot, old }: Poll<Data>, render: (data: Data, snapshot: Snapshot<Data>) => Child[]): Child[] {
   const { data, problem, fetchedAt } = snapshot
   return [
     problemNotice(snapshot),
     old && !problem && fetchedAt ? note(oldData(fetchedAt), 'old') : null,
-    data ? view('div', { key: 'data', class: 'data' }, ...render(data)) : null,
+    data ? view('div', { key: 'data', class: 'data' }, ...render(data, snapshot)) : null,
     !data && !problem
       ? view(
           'div',

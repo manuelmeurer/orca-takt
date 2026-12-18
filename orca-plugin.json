@@ -63,5 +63,7 @@
       }
     ]
   },
-  "capabilities": []
+  "capabilities": [
+    { "kind": "workspace:read" }
+  ]
 }
