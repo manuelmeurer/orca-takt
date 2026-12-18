@@ -1,8 +1,9 @@
 import { logEnd } from './log-text'
 import { parseJobs, type Jobs } from './notify-jobs'
 import { parseAccounts, parseFleet } from './parse'
-import type { Accounts, Fleet, LogAnswer, Problem, ReadOptions, Snapshot } from './protocol'
+import type { Accounts, Action, Fleet, LogAnswer, Outcome, Problem, ReadOptions, Snapshot } from './protocol'
 import { run, runTail, type RunOptions, type RunResult } from './run'
+import { MINUTE } from './time'
 
 // Orca started from the Finder may not have Homebrew on its PATH.
 const DEFAULTS: RunOptions = {
@@ -17,14 +18,58 @@ const DEFAULTS: RunOptions = {
 const MAX_LOG_BYTES = 512 * 1024
 /** How takt says that it has no such job. */
 const NOT_FOUND = 3
+/** How takt says that it got no answer from its coordinator, which may have got the request. */
+const UNREACHABLE = 4
+
+/** How long each action may take, above Takt's own limits, so that it can say itself what went wrong. */
+export const ACTION_MS: Record<Action['name'], number> = {
+  // 3 minutes for the machine to answer, after up to 2 for a wake command of its owner's.
+  wake: 6 * MINUTE,
+  // Up to 2 minutes for a sleep command of its owner's.
+  sleep: 3 * MINUTE,
+  // 20 s for the machine to apply it.
+  interactive: MINUTE,
+  cancel: MINUTE,
+  jobs: MINUTE,
+  autoSleep: MINUTE,
+  account: MINUTE,
+  autoSwitch: MINUTE
+}
+
+/** Only for an action from a reading, whose names can't be taken for options. */
+function command(action: Action): string[] {
+  const set = (option: string, machine: string, on: boolean) => ['machine', 'set', machine, option, on ? 'on' : 'off']
+  switch (action.name) {
+    case 'cancel':
+      return ['cancel', action.job]
+    case 'wake':
+    case 'sleep':
+      return [action.name, action.machine]
+    case 'jobs':
+      return set('--jobs', action.machine, action.on)
+    case 'autoSleep':
+      return set('--auto-sleep', action.machine, action.on)
+    case 'interactive':
+      return set('--interactive', action.machine, action.on)
+    case 'account':
+      return ['accounts', 'use', action.provider, action.account]
+    case 'autoSwitch':
+      return ['accounts', 'auto', action.provider, action.on ? 'on' : 'off']
+  }
+}
+
+/** `fresh`: not one that is already under way, which may have looked before something changed. */
+type TaktReadOptions = ReadOptions & { fresh?: boolean }
 
 export type Takt = {
-  fleet(options?: ReadOptions): Promise<Snapshot<Fleet>>
-  accounts(options?: ReadOptions): Promise<Snapshot<Accounts>>
+  fleet(options?: TaktReadOptions): Promise<Snapshot<Fleet>>
+  accounts(options?: TaktReadOptions): Promise<Snapshot<Accounts>>
   /** All jobs of the last good fleet reading, for notifications. */
   jobs(): Jobs | null
   /** Only of a finished job in the last fleet reading. `id` comes from the panel and may be anything. */
   log(id: unknown): Promise<LogAnswer>
+  /** Changes something. `action` must come from a reading, never from the panel. */
+  change(action: Action): Promise<Omit<Outcome, 'endedAt'>>
 }
 
 function problemOf({ error, stderr }: Pick<RunResult, 'error' | 'stderr'>): Problem | null {
@@ -35,7 +80,9 @@ function problemOf({ error, stderr }: Pick<RunResult, 'error' | 'stderr'>): Prob
     return { kind: 'too-large' }
   if (error.killed)
     return { kind: 'timeout' }
-  const line = (stderr.trim() || error.message).split('\n')[0] ?? ''
+  const lines = (stderr.trim() || error.message).split('\n')
+  // Notes, such as one on versions that differ, come before the error.
+  const line = lines.filter(text => text.startsWith('takt: ')).at(-1) ?? lines[0] ?? ''
   const message = line.replace(/^takt: /, '').slice(0, 300)
   if (/coordinator.*(unavailable|unreachable)/i.test(message))
     return { kind: 'unreachable', message }
@@ -69,9 +116,11 @@ export function createTakt(overrides: Partial<RunOptions> = {}): Takt {
     }
 
     // Callers share a pending read. The views don't wait for each other: accounts can take seconds.
-    return async ({ cached }: ReadOptions = {}) => {
+    return async ({ cached, fresh }: TaktReadOptions = {}) => {
       if (cached)
         return snapshot
+      if (fresh)
+        await pending
       pending ??= (async () => {
         try {
           snapshot = await fetch()
@@ -111,5 +160,17 @@ export function createTakt(overrides: Partial<RunOptions> = {}): Takt {
     return problem ? { problem } : logEnd(result.bytes, result.isCut)
   }
 
-  return { fleet, jobs: () => jobs, accounts: reader('accounts', parseAccounts), log }
+  async function change(action: Action): Promise<Omit<Outcome, 'endedAt'>> {
+    const result = await run(command(action), { ...options, timeoutMs: overrides.timeoutMs ?? ACTION_MS[action.name] })
+    if (!result)
+      return { kind: 'refused', message: 'The takt command was not found.' }
+    const { error, stderr } = result
+    if (!error)
+      return { kind: 'done' }
+    // Only a program that ended by itself says that it did not work.
+    const isRefusal = typeof error.code === 'number' && error.code !== UNREACHABLE
+    return { kind: isRefusal ? 'refused' : 'unknown', message: stderr.trim() ? problemOf(result)?.message : undefined }
+  }
+
+  return { fleet, change, jobs: () => jobs, accounts: reader('accounts', parseAccounts), log }
 }

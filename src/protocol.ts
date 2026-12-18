@@ -12,6 +12,36 @@ export type Meter = {
   markers: { name: string; used: number }[]
 }
 
+/** One change the plugin can make, with everything its confirmation told: if that changes, it is another action.
+ * src/takt.ts has the command of each. */
+export type Action =
+  | { name: 'cancel'; job: string; isRunning: boolean }
+  | { name: 'wake' | 'sleep'; machine: string }
+  | { name: 'jobs'; machine: string; on: boolean; isBusy: boolean }
+  | { name: 'autoSleep' | 'interactive'; machine: string; on: boolean }
+  /** `impact`: what Takt says that switching does. */
+  | { name: 'account'; provider: string; account: string; impact: string }
+  | { name: 'autoSwitch'; provider: string; on: boolean; impact: string }
+
+/** An action that the reading says is possible, and what to call its target. */
+export type Offer = { action: Action; target: string }
+
+export type Outcome = {
+  /** `ended`: the job was over before it could be cancelled. `changed`: no longer offered, `unread`: Takt
+   * could not be asked whether it is, and `busy`: another one runs, so nothing was tried.
+   * `unknown`: without a clear answer, it may have happened or still happen. */
+  kind: 'done' | 'ended' | 'changed' | 'unread' | 'busy' | 'refused' | 'unknown'
+  message?: string
+  endedAt: number
+}
+
+export type ActionState = Offer & {
+  id: number
+  startedAt: number
+  /** Missing while it runs. */
+  outcome?: Outcome
+}
+
 type Entry = {
   /** Unique within its list. */
   key: string
@@ -21,6 +51,7 @@ type Entry = {
   hint?: string
   badge?: string
   warning?: string
+  offers?: Offer[]
 }
 
 export type Stat = {
@@ -33,6 +64,25 @@ export type Stat = {
 
 /** In MB. */
 export type Gpu = { name?: string; used: number; total: number; held: number }
+
+/** What Takt says about a machine's settings. Each is missing if it says nothing. */
+export type MachineSettings = {
+  jobs?: boolean
+  autoSleep?: boolean
+  interactive?: boolean
+  isCoordinator?: boolean
+  /** Whether the plugin runs on the coordinator's machine: only there Takt lets it change the settings of all. */
+  isAdmin: boolean
+  /** It is woken and put to sleep by commands of its owner's, as for a rented machine. */
+  hasPowerCommands: boolean
+  /** Why Takt can't put it to sleep. */
+  sleepBlock?: string
+  /** Seconds without jobs until automatic sleep. */
+  sleepAfter?: number
+  /** What Interactive mode keeps free, also while it is off. Memory in MB. */
+  keepCores?: number
+  keepMemory?: number
+}
 
 export type Machine = Entry & {
   os?: string
@@ -47,6 +97,7 @@ export type Machine = Entry & {
   gpus: Gpu[]
   stats: Stat[]
   facts: string[]
+  settings: MachineSettings
 }
 
 export type Job = Entry & {
@@ -146,5 +197,9 @@ declare module 'orca' {
     /** Null when no workspace is focused, or when the plugin may not read workspaces. */
     project: { input: undefined; output: FocusedProject | null }
     log: { input: { id: string }; output: LogAnswer }
+    /** Starts an action and answers at once. With an `outcome`, nothing was tried. */
+    act: { input: Action; output: ActionState | Outcome }
+    /** The running action or the last one, until the panel has `seen` how it ended. */
+    action: { input: { seen: number } | undefined; output: ActionState | null }
   }
 }

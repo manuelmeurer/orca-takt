@@ -24,6 +24,8 @@ export type Poll<Data> = {
   /** Shows the worker's last answer until the first new one. */
   prime(): Promise<void>
   tick(): Promise<void>
+  /** Reads again as soon as the view is selected, after a request that is under way. */
+  refresh(): void
 }
 
 /** Refreshes a view while the person can see it, one request at a time. */
@@ -32,6 +34,7 @@ export function createPoll<Data>(options: PollOptions<Data>): Poll<Data> {
   let snapshot: Snapshot<Data> = { data: null, fetchedAt: null, problem: null }
   let old = false
   let pending = false
+  let isDue = false
   /** By performance.now(), as the clock may be set back. */
   let startedAt = -Infinity
   let drawnAge = ''
@@ -72,8 +75,9 @@ export function createPoll<Data>(options: PollOptions<Data>): Poll<Data> {
       return
     }
     setOld(false)
-    if (now - startedAt < intervalMs)
+    if (!isDue && now - startedAt < intervalMs)
       return
+    isDue = false
     pending = true
     startedAt = now
     try {
@@ -94,6 +98,10 @@ export function createPoll<Data>(options: PollOptions<Data>): Poll<Data> {
       return old
     },
     prime,
-    tick
+    tick,
+    refresh() {
+      isDue = true
+      void tick()
+    }
   }
 }

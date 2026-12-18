@@ -1,10 +1,11 @@
+import type { Controls } from './controls'
 import type { Copier } from './copy'
 import { view, type Child, type View } from './dom'
 import type { Logs } from './logs'
 import { note, problemTitle } from './parts'
 import type { LogAnswer, LoggedJob } from './protocol'
 
-export type LogTools = { logs: Logs; copier: Copier; redraw: () => void }
+export type Tools = { logs: Logs; copier: Copier; controls: Controls; redraw: () => void }
 
 function status(text: string, className = 'note'): View {
   return view('p', { class: className, role: 'status' }, text)
@@ -36,7 +37,7 @@ function content(log: LogAnswer | null): Child[] {
 }
 
 /** The end of the log and what to copy. `elementId` lets a newer failure's log take over the focus. */
-export function logView({ id, title }: LoggedJob, elementId: string, { logs, copier }: LogTools): View | null {
+export function logView({ id, title }: LoggedJob, elementId: string, { logs, copier }: Tools): View | null {
   if (!id)
     return null
   const log = logs.read(id)

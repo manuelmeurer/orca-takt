@@ -1,6 +1,6 @@
 # Sidebar for Takt
 
-An unofficial [Orca](https://orca.dev) plugin that shows what [Takt](https://takt.now) is doing. It is not made or endorsed by Takt's author. It has no controls that change anything: it cannot cancel jobs, switch accounts or change machines.
+An unofficial [Orca](https://orca.dev) plugin that shows what [Takt](https://takt.now) is doing. It is not made or endorsed by Takt's author. It can also [change a few things](#actions): cancel jobs, wake machines or put them to sleep, change three of their settings, and switch accounts. Each change needs your confirmation.
 
 ![Two panels: the fleet with charts, bars and jobs, and agent accounts with their usage](images/cover.png)
 
@@ -14,6 +14,23 @@ An unofficial [Orca](https://orca.dev) plugin that shows what [Takt](https://tak
 The panel refreshes the fleet, which the history is part of, every 2 seconds and accounts every 10, each only while its view is showing. On a CPU or memory bar, the tick marks what is in use, and the hatched part is kept free for the person using an Interactive machine. The status bar item is refreshed every 15 seconds otherwise.
 
 A machine that Takt has history for opens by itself when it runs a job, and stays open until you close it. If no job has run since the panel was opened, the first such machine is open. All others show one line until you open them.
+
+## Actions
+
+Open a row to see what can be done with it. The panel shows only what Takt says is possible, and asks before each change, at its lower edge.
+
+- **A running or queued job:** cancel it, in the Fleet or History view. It does not start again by itself.
+- **A machine:** wake it, or put it to sleep while no job runs on it. Under its "Settings", turn these on or off:
+  - Run jobs. Turning it off stops the jobs running there and sends them back to the queue, where they start over.
+  - Automatic sleep: Takt puts it to sleep when it is idle, and wakes it when a job needs it.
+  - Interactive mode: Takt keeps cores and memory free for the person using it, and gives its jobs the lowest priority.
+- **An account:** switch to it, or turn automatic switching on or off. This shows only with several profiles of one provider, and the question includes what Takt says about running sessions.
+
+Takt lets only the coordinator's machine change the settings of all machines, so elsewhere the panel shows them without buttons. Waking and sleeping also work from other machines, unless Takt's "Submit jobs" setting is off for the one Orca runs on.
+
+A question disappears after a minute, when you leave its view, and when the job, machine or account it is about changes. Right before a change, the plugin asks Takt again and stops if the change is no longer possible or no longer what you confirmed. One change runs at a time, also while the panel is closed. The plugin never repeats one by itself. If Takt gives no clear answer, the panel says that it is not clear whether it worked: check before you try again.
+
+It can't add or remove machines or accounts, or change anything else in Takt.
 
 ## Notifications
 
@@ -50,13 +67,22 @@ https://github.com/manuelmeurer/orca-takt.git
 
 ## Access
 
-The plugin has a worker, which Orca runs outside its sandbox with **your user account's full access**. Orca keeps it running while the plugin is enabled, because of the status bar item. It starts only these programs, without a shell:
+The plugin has a worker, which Orca runs outside its sandbox with **your user account's full access**. Orca keeps it running while the plugin is enabled, because of the status bar item. It starts only these programs, without a shell. To look:
 
 - `takt panel --json fleet` and `takt panel --json accounts`, the second only while the Accounts view is showing or its notification is on
 - `takt logs <job ID>`, for a finished job whose row is open, and only if it is in the latest reading
 - `orca plugin list --json` and `orca plugin open <this plugin>`, when you press the status bar item or run the "Show Takt panel" command
 
-Reading accounts is not always passive on Takt's side. Every few minutes Takt itself starts `codex` and `agy` to ask for current usage, and if you turned on Takt's automatic account switching, a reading can trigger a switch. With the panel closed, the plugin reads accounts only while you have its notification for limits turned on, about every 10 minutes.
+And to change something, each only after you confirm it in the panel:
+
+- `takt cancel <job ID>`
+- `takt wake <machine>` and `takt sleep <machine>`
+- `takt machine set <machine>` with `--jobs`, `--auto-sleep` or `--interactive`, and `on` or `off`
+- `takt accounts use <provider> <account>` and `takt accounts auto <provider> on|off`
+
+The worker builds these commands itself, from names in Takt's latest answer, and runs nothing else that the panel asks for. Other plugins can't reach it. The confirmation is the panel's part: a program that already runs as you could ask a development copy of this plugin without one, just as it could run `takt` itself. Changes are not written to the plugin's log.
+
+Reading accounts is not always passive on Takt's side. Every few minutes Takt itself starts `codex` and `agy` to ask for current usage, and if you turned on Takt's automatic account switching, a reading can trigger a switch. An account change reads them right before and after it. Otherwise, with the panel closed, the plugin reads accounts only while you have its notification for limits turned on, about every 10 minutes.
 
 Logs can hold secrets. A log is read only once its row is open: when you expand it, or when a job fails whose row, or whose earlier failure's row, you left open. The plugin keeps at most the last 200 lines, each cut after 1,000 characters, in the panel's memory, until you close the row, the job leaves the list or is filtered out, or the panel closes. It never writes logs to disk or to the plugin's own log. "Copy log" puts the shown lines on the clipboard, without starting a program.
 
@@ -83,7 +109,7 @@ The last two run on the Mac itself (`--isolation native`), because Takt's sandbo
 
 The panel is a plain web page, `src/panel.html`, in Orca's sandboxed frame. `src/dom.ts` updates it in place, so a refresh keeps focus, open rows and scroll positions. Its tests run in Node against `src/dom-stub.ts`, which knows nothing of layout: look at visual changes with `orca plugin shot .`.
 
-`src/demo-data.ts` holds synthetic data from `takt panel --json --demo`. Never commit real output, which names your machines and projects.
+`src/demo-data.ts` holds synthetic data from `takt panel --json --demo`, and `src/action-data.ts` adds what can be changed, which the demo lacks. Never commit real output, which names your machines and projects.
 
 ## Release
 

@@ -1,8 +1,10 @@
+import { machineConsequences } from './action-words'
 import { view, type View } from './dom'
 import { join, memory, percent } from './format'
 import { runningJobs } from './jobs'
-import { note, tone } from './parts'
-import type { Gpu, Job, Machine, Meter, Stat } from './protocol'
+import type { Tools } from './log-view'
+import { buttonRow, note, settingRow, tone } from './parts'
+import type { Action, Gpu, Job, Machine, Meter, Stat } from './protocol'
 import type { Scope } from './this-project'
 
 /** Percentages stack on one baseline; rates, such as read and write, grow up and down from it. */
@@ -146,6 +148,48 @@ function readings({ subtitle, hint, detail, stats, gpus, facts }: Machine): View
   )
 }
 
+function offerButton(name: Action['name'], machine: Machine, { controls }: Tools): View | null {
+  const offer = machine.offers?.find(({ action }) => action.name === name)
+  return controls.button(offer, `machine-${machine.key}-${name}`, () =>
+    offer ? machineConsequences(offer.action, machine) : []
+  )
+}
+
+const SETTINGS = [
+  ['jobs', 'Run jobs'],
+  ['autoSleep', 'Automatic sleep'],
+  ['interactive', 'Interactive mode']
+] as const
+
+/** Closed until asked for, as a machine opens by itself when it runs a job. */
+function settingsPart(machine: Machine, jobs: Job[], tools: Tools): View | null {
+  const { key, badge, settings } = machine
+  const { isCoordinator, isAdmin, sleepBlock } = settings
+  const rows = SETTINGS.flatMap(([name, label]) => {
+    const isOn = settings[name]
+    if (isOn === undefined || (name === 'autoSleep' && isCoordinator))
+      return []
+    const state = name === 'jobs' && badge?.toLowerCase() === 'draining' ? 'draining' : isOn ? 'on' : 'off'
+    return [settingRow(label, state, offerButton(name, machine, tools))]
+  })
+  if (rows.length === 0)
+    return null
+  const sleepNote = isCoordinator
+    ? "Never sleeps, as Takt's coordinator runs on it."
+    : sleepBlock
+      ? `Takt can't put it to sleep: ${sleepBlock}`
+      : jobs.length > 0 && 'It can be put to sleep when no job runs on it.'
+  return view(
+    'details',
+    { class: 'readings' },
+    view('summary', { id: `machine-${key}-settings` }, view('span', { class: 'note' }, 'Settings')),
+    view('ul', { class: 'settings' }, ...rows),
+    buttonRow(offerButton('sleep', machine, tools)),
+    note(sleepNote || undefined),
+    isAdmin ? null : note("Takt lets only the coordinator's machine change these from here. On the machine itself, use takt machine set.")
+  )
+}
+
 /** CPU and memory on the machine's own line, while its details are closed. */
 function brief(meters: Meter[]): View | null {
   const readings = meters.slice(0, 2).map(({ name, used }, index) =>
@@ -160,7 +204,7 @@ function brief(meters: Meter[]): View | null {
   return readings.length > 0 ? view('span', { class: 'brief' }, readings) : null
 }
 
-export function machineSection(machine: Machine, jobs: Job[], open: boolean, scope: Scope | null): View {
+export function machineSection(machine: Machine, jobs: Job[], open: boolean, tools: Tools, scope: Scope | null): View {
   const { key, title, badge, os, warning, meters, gpus, stats } = machine
   const isReady = tone(badge) === 'good'
   return view(
@@ -183,10 +227,12 @@ export function machineSection(machine: Machine, jobs: Job[], open: boolean, sco
         { class: 'hardware' },
         stats.length > 0 ? view('ul', { class: 'stats', 'aria-label': `${title} readings` }, stats.map(statCell)) : null,
         view('div', {}, ...meters.map(meter => meterBar(meter, machine, jobs)), ...gpus.map(gpuBar)),
-        readings(machine)
+        buttonRow(offerButton('wake', machine, tools)),
+        readings(machine),
+        settingsPart(machine, jobs, tools)
       )
     ),
     note(warning, 'warning-text'),
-    runningJobs(jobs, scope)
+    runningJobs(jobs, tools, scope)
   )
 }

@@ -1,12 +1,15 @@
 import { accountsView } from './accounts-view'
+import { createControls } from './controls'
 import { createCopier } from './copy'
 import { draw, view, type Child, type View } from './dom'
 import { fleetView } from './fleet-view'
 import { historyView } from './history-view'
 import { createLogs } from './logs'
+import { offersIn } from './offers'
 import { polled } from './parts'
 import { createPoll, type Poll } from './poll'
 import { createThisProject } from './this-project'
+import { MINUTE } from './time'
 
 export const DEFAULTS = {
   fleetMs: 2_000,
@@ -18,7 +21,13 @@ export const DEFAULTS = {
   /** Longer than the worker gives Takt. */
   timeoutMs: 15_000,
   /** How long the panel says that a copy worked. */
-  noticeMs: 2_500
+  noticeMs: 2_500,
+  armMs: 600,
+  questionMs: MINUTE,
+  actionMs: 1_000,
+  /** Above the 6 minutes the worker gives an action, and its readings before and after. */
+  giveUpMs: 8 * MINUTE,
+  doneMs: 8_000
 }
 const STORED_VIEW = 'view'
 const TABS = [
@@ -46,7 +55,8 @@ function liveDot({ snapshot, old }: Poll<unknown>): View {
 
 /** Orca closes the page when the panel is hidden, and loads it again when it is shown. */
 export function start(overrides: Partial<typeof DEFAULTS> = {}): { stop(): void } {
-  const { fleetMs, accountsMs, hiddenMs, tickMs, graceMs, timeoutMs, noticeMs } = { ...DEFAULTS, ...overrides }
+  const options = { ...DEFAULTS, ...overrides }
+  const { fleetMs, accountsMs, hiddenMs, tickMs, graceMs, timeoutMs, noticeMs } = options
   let selected = storedView()
   let isStopped = false
 
@@ -75,6 +85,18 @@ export function start(overrides: Partial<typeof DEFAULTS> = {}): { stop(): void 
       onChange: render
     }),
     copier: createCopier({ noticeMs, onChange: render }),
+    controls: createControls({
+      ...options,
+      pollMs: options.actionMs,
+      act: action => orca.plugin.request('act', action, { timeoutMs }),
+      state: seen => orca.plugin.request('action', seen === undefined ? undefined : { seen }, { timeoutMs }),
+      onSettled() {
+        fleet.refresh()
+        accounts.refresh()
+      },
+      onChange: render,
+      fallbackId: () => `${selected}-tab`
+    }),
     redraw: render
   }
   const filter = { search: '', isFailedOnly: false }
@@ -89,6 +111,9 @@ export function start(overrides: Partial<typeof DEFAULTS> = {}): { stop(): void 
   }
 
   function select(name: Name): void {
+    // Its row is out of sight now.
+    if (name !== selected)
+      tools.controls.dismiss()
     selected = name
     localStorage.setItem(STORED_VIEW, name)
     render()
@@ -132,6 +157,8 @@ export function start(overrides: Partial<typeof DEFAULTS> = {}): { stop(): void 
         label
       )
     )
+    const { controls } = tools
+    controls.update([...offersIn(fleet.snapshot.data), ...offersIn(accounts.snapshot.data)])
     draw(document.body, [
       view(
         'header',
@@ -140,9 +167,11 @@ export function start(overrides: Partial<typeof DEFAULTS> = {}): { stop(): void 
         liveDot(selected === 'accounts' ? accounts : fleet)
       ),
       tabPanel('fleet', polled(fleet, data => fleetView(data, tools, thisProject.scope(data)))),
-      tabPanel('accounts', polled(accounts, accountsView)),
-      tabPanel('history', polled(fleet, data => historyView(data, filter, tools, thisProject.scope(data))))
+      tabPanel('accounts', polled(accounts, (data, snapshot) => accountsView(data, snapshot, controls))),
+      tabPanel('history', polled(fleet, data => historyView(data, filter, tools, thisProject.scope(data)))),
+      controls.strip()
     ])
+    controls.restoreFocus()
     tools.logs.forgetUnread()
   }
 
@@ -150,6 +179,7 @@ export function start(overrides: Partial<typeof DEFAULTS> = {}): { stop(): void 
   render()
   // Also comes once right away. Without the capability it never does.
   const focus = orca.on('workspace.changed', () => void thisProject.read())
+  void tools.controls.start()
   void fleet.prime()
   void accounts.prime()
   tick()
@@ -159,6 +189,7 @@ export function start(overrides: Partial<typeof DEFAULTS> = {}): { stop(): void 
     stop() {
       isStopped = true
       clearInterval(timer)
+      tools.controls.stop()
       focus.dispose()
       document.removeEventListener('visibilitychange', tick)
     }

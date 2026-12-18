@@ -1,5 +1,6 @@
 import { assert, test } from 'orca/testing'
 import { accountsView } from './accounts-view'
+import type { Controls } from './controls'
 import { demoAccounts } from './demo-data'
 import type { Child } from './dom'
 import { usedUpIn, windowLength } from './forecast'
@@ -73,7 +74,8 @@ const one = (provider: string, meters: object[], extra = {}) => ({
 function forecasts(json: object, snapshot: Partial<Parameters<typeof accountsView>[1]> = {}): string[] {
   const data = parseAccounts(json)
   assert.ok(data)
-  const children = accountsView(data, { problem: null, fetchedAt: Date.now(), ...snapshot })
+  const controls = { button: () => null } as unknown as Controls
+  const children = accountsView(data, { problem: null, fetchedAt: Date.now(), ...snapshot }, controls)
   return texts(children).filter(text => text.includes('this pace'))
 }
 

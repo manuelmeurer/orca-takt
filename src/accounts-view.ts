@@ -1,8 +1,10 @@
+import { accountConsequences } from './action-words'
+import type { Controls } from './controls'
 import { view, type Child, type View } from './dom'
 import { usedUpIn, windowLength } from './forecast'
 import { duration, join, percent } from './format'
 import { limitsOf, NEARLY_USED_UP, tooltipLines, type Limit } from './limits'
-import { emptyState, more, note, tone } from './parts'
+import { buttonRow, emptyState, more, note, settingRow, tone } from './parts'
 import type { Account, Accounts, Meter, Snapshot } from './protocol'
 import { MINUTE } from './time'
 
@@ -64,7 +66,21 @@ function usage(meter: Meter, provider: string | undefined, isCurrent: boolean): 
   )
 }
 
-function accountSection(account: Account, color: number, isFresh: boolean): View {
+function accountActions({ key, offers }: Account, accounts: Account[], controls: Controls): Child[] {
+  return (offers ?? []).map(offer => {
+    const { action } = offer
+    const button = controls.button(offer, `account-${key}-${action.name}`, () => accountConsequences(action, accounts))
+    return action.name === 'autoSwitch'
+      ? view(
+          'ul',
+          { key: action.name, class: 'settings' },
+          settingRow(`Automatic switching, ${offer.target}`, action.on ? 'off' : 'on', button)
+        )
+      : buttonRow(button, action.name)
+  })
+}
+
+function accountSection(account: Account, accounts: Account[], color: number, isFresh: boolean, controls: Controls): View {
   const { key, provider, title, subtitle, badge, warning, detail, hint, meters } = account
   // Takt names the age or the fault of a reading that is not current.
   const isCurrent = isFresh && !detail && !warning
@@ -76,11 +92,12 @@ function accountSection(account: Account, color: number, isFresh: boolean): View
       {},
       view(
         'summary',
-        { title: 'Show when each limit resets' },
+        { title: 'Show when each limit resets, and what you can change' },
         view('span', { class: 'mark', 'aria-hidden': 'true' }, title.charAt(0).toUpperCase()),
         view('span', { class: 'who' }, view('b', { title }, title), note(subtitle)),
         badge ? view('span', { class: `badge ${tone(badge)}` }, badge) : null
-      )
+      ),
+      accountActions(account, accounts, controls)
     ),
     note(warning, 'warning-text'),
     note(join(detail, hint)),
@@ -91,7 +108,8 @@ function accountSection(account: Account, color: number, isFresh: boolean): View
 
 export function accountsView(
   { accounts, summary, empty, total }: Accounts,
-  { problem, fetchedAt }: Pick<Snapshot<Accounts>, 'problem' | 'fetchedAt'>
+  { problem, fetchedAt }: Pick<Snapshot<Accounts>, 'problem' | 'fetchedAt'>,
+  controls: Controls
 ): Child[] {
   if (accounts.length === 0)
     return [
@@ -106,7 +124,13 @@ export function accountsView(
   return [
     view('div', { class: 'totals' }, note(summary)),
     accounts.map(account =>
-      accountSection(account, providers.indexOf(account.provider ?? account.title) % PROVIDER_COLORS, isFresh)
+      accountSection(
+        account,
+        accounts,
+        providers.indexOf(account.provider ?? account.title) % PROVIDER_COLORS,
+        isFresh,
+        controls
+      )
     ),
     more(total, accounts.length)
   ]

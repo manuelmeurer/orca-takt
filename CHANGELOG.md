@@ -10,6 +10,8 @@ What users notice, newest first. Each version's entry is also its GitHub release
 - Jobs of the project you are working on in Orca stand out, and one press hides the others.
 - A job's details say who asked for it, such as "Requested by Claude Code".
 - Notifications, all off until you turn them on in the plugin's settings: when a job fails, when one waits long in the queue, and when an account's limit is nearly used up. Several at once become one.
+- Takt can now be controlled from the panel: cancel a job, wake a machine or put it to sleep, turn its jobs, automatic sleep or Interactive mode on or off, and switch accounts. Open a row to find what Takt allows there.
+- Every change asks you first and says what it does, is checked with Takt again right before, and then tells you how it went.
 - Accounts say when a limit would run out before it resets, such as "At this pace, used up in about 14h, before it resets".
 - Updating asks you to approve new access: to show notifications, to read the plugin's own settings, which say which ones you want, and to see which project the focused workspace belongs to.
 

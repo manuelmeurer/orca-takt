@@ -1,7 +1,9 @@
 // Takes from Takt's JSON only what the panel shows. Every field may be missing or of another type.
+import { join } from './format'
+import { accountOffers, jobOffers, machineOffers, safeId } from './offers'
 import { projectKey } from './project-key'
 import { SHOWN_FAILURES } from './protocol'
-import type { Account, Accounts, Failure, Fleet, Gpu, HistoryEntry, Job, LoggedJob, Machine, Meter, Stat } from './protocol'
+import type { Account, Accounts, Failure, Fleet, Gpu, HistoryEntry, Job, LoggedJob, Machine, MachineSettings, Meter, Stat } from './protocol'
 
 type Json = Record<string, unknown>
 
@@ -26,6 +28,8 @@ const MAX_LABEL = 40
 const MAX_FACT = 80
 /** Names a reset for every limit. */
 const MAX_TOOLTIP = 300
+/** Often ends with how to fix it. */
+const MAX_REASON = 300
 
 export function isObject(value: unknown): value is Json {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -60,6 +64,10 @@ export function objects(value: unknown): Json[] {
 function texts(value: unknown): string[] {
   const items: unknown[] = Array.isArray(value) ? value : []
   return items.flatMap(item => text(item, MAX_FACT) ?? []).slice(0, MAX_PARTS)
+}
+
+function flag(value: unknown): boolean | undefined {
+  return typeof value === 'boolean' ? value : undefined
 }
 
 function percent(value: unknown): number | null {
@@ -140,9 +148,27 @@ function size(row: Json): { cores?: number; memory?: number } {
   return { cores: amount(reserved.cores), memory: amount(reserved.memory) }
 }
 
-function machine(row: Json, jobs: Json[]): Omit<Machine, 'key'> {
+function machineSettings(host: Json, isAdmin: boolean): MachineSettings {
+  const isPaused = flag(host.paused)
+  return compact({
+    jobs: isPaused === undefined ? undefined : !isPaused,
+    autoSleep: flag(host.auto_sleep),
+    interactive: flag(host.interactive),
+    isCoordinator: flag(host.coordinator),
+    isAdmin,
+    hasPowerCommands: host.overflow === true,
+    sleepBlock: text(host.sleep_block, MAX_REASON),
+    sleepAfter: amount(host.sleep_after) || undefined,
+    keepCores: amount(host.keep_cores) || undefined,
+    keepMemory: amount(host.keep_mem) || undefined
+  })
+}
+
+function machine(row: Json, jobs: Json[], isAdmin: boolean): Omit<Machine, 'key'> {
   const host = isObject(row.host) ? row.host : {}
-  const sizes = jobs.filter(job => text(job.machine) === text(row.title)).map(size)
+  const own = jobs.filter(job => text(job.machine) === text(row.title))
+  const sizes = own.map(size)
+  const settings = machineSettings(host, isAdmin)
   return compact({
     ...entry(row),
     os: label(host.os),
@@ -156,7 +182,15 @@ function machine(row: Json, jobs: Json[]): Omit<Machine, 'key'> {
     meters: meters(row.meters),
     gpus: gpus(host.vram),
     stats: stats(row.stats),
-    facts: texts(row.facts)
+    facts: texts(row.facts),
+    settings,
+    offers: machineOffers({
+      name: row.title,
+      isOnline: host.online,
+      canWake: host.can_wake,
+      isBusy: own.length > 0,
+      settings
+    })
   })
 }
 
@@ -183,12 +217,28 @@ function job(row: Json): Omit<Job, 'key'> {
     requestedBy,
     waitShort: text(row.wait_short),
     at: number(row.at),
+    offers: jobOffers(safeId(row.id), text(row.badge), text(row.title) ?? 'Unnamed'),
     facts: texts(row.facts).map(fact => (id && fact === requesterAndId ? id : fact))
   })
 }
 
 function account(row: Json): Omit<Account, 'key'> {
-  return compact({ ...entry(row), provider: label(row.provider), meters: meters(row.meters) })
+  const { title, subtitle } = entry(row)
+  return compact({
+    ...entry(row),
+    provider: label(row.provider),
+    meters: meters(row.meters),
+    offers: accountOffers({
+      provider: row.provider,
+      account: row.account,
+      canSwitch: row.switch,
+      auto: row.auto,
+      needsSignIn: row.reauth,
+      impact: text(row.impact),
+      providerName: title,
+      accountName: join(title, subtitle)
+    })
+  })
 }
 
 /** Parses rows and gives each a unique key that stays the same while its row does. */
@@ -221,23 +271,20 @@ export function isFailure(row: Json): boolean {
 }
 
 function loggedJob(row: Json): Omit<LoggedJob, 'key'> {
+  const { offers, ...rest } = job(row)
   return compact({
-    ...job(row),
+    ...rest,
+    offers: entryKind(row) === 'unfinished' ? offers : undefined,
     // Says what the other fields do, except for a machine event.
     detail: entryKind(row) === 'event' ? text(row.detail) : undefined,
     waitShort: undefined,
     badge: jobState(row),
-    id: jobId(row.id)
+    id: safeId(row.id)
   })
 }
 
 function historyEntry(row: Json): Omit<HistoryEntry, 'key'> {
   return { ...loggedJob(row), kind: entryKind(row) }
-}
-
-/** Starts with a letter or digit, so that takt can't take it for an option. */
-function jobId(value: unknown): string | undefined {
-  return typeof value === 'string' && /^[a-z0-9][\w.-]{0,99}$/i.test(value) ? value : undefined
 }
 
 /** Takes rows from newest to oldest. Jobs without a title may have nothing in common, so they stay apart. */
@@ -326,7 +373,7 @@ export function parseFleet(json: unknown): Fleet | null {
     wait: text(json.wait),
     empty: text(json.empty),
     totals: { machines: machines.length, running: running.length, queued: queued.length, history: log.length, failures: failuresByProject(failed) },
-    machines: list(machines, MAX_MACHINES, row => machine(row, running)),
+    machines: list(machines, MAX_MACHINES, row => machine(row, running, json.admin === true)),
     running: list(running, MAX_JOBS, job),
     queued: list(queued, MAX_JOBS, job)
   }

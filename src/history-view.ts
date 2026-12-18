@@ -1,6 +1,6 @@
 import { view, type Child, type View } from './dom'
 import { historyJobs } from './jobs'
-import type { LogTools } from './log-view'
+import type { Tools } from './log-view'
 import { emptyState, more, note, tone } from './parts'
 import type { Fleet, HistoryEntry } from './protocol'
 import { hiddenNote, inScope, projectToggle, type Scope } from './this-project'
@@ -33,7 +33,7 @@ function unsearched(count: number): View | null {
   return note(count > 0 ? (count === 1 ? '1 older entry was not searched' : `${count} older entries were not searched`) : undefined)
 }
 
-export function historyView({ history, totals, empty }: Fleet, filter: HistoryFilter, tools: LogTools, scope: Scope | null): Child[] {
+export function historyView({ history, totals, empty }: Fleet, filter: HistoryFilter, tools: Tools, scope: Scope | null): Child[] {
   if (history.length === 0)
     return [emptyState('No recent jobs', empty)]
   const { search, isFailedOnly } = filter

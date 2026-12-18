@@ -1,6 +1,6 @@
 import { view, type Child, type View } from './dom'
 import { failedJobs, queuedJobs, runningJobs } from './jobs'
-import type { LogTools } from './log-view'
+import type { Tools } from './log-view'
 import { machineSection } from './machine'
 import { emptyState, more, note } from './parts'
 import type { Fleet } from './protocol'
@@ -24,7 +24,7 @@ function section(title: string, count: number | undefined, ...content: Child[]):
   )
 }
 
-export function fleetView(fleet: Fleet, tools: LogTools, scope: Scope | null): Child[] {
+export function fleetView(fleet: Fleet, tools: Tools, scope: Scope | null): Child[] {
   const { totals, wait, machines, running, queued, failures, empty } = fleet
   const names = new Set(machines.map(machine => machine.title))
   const elsewhere = running.filter(job => !job.machine || !names.has(job.machine))
@@ -56,16 +56,17 @@ export function fleetView(fleet: Fleet, tools: LogTools, scope: Scope | null): C
         machine,
         running.filter(job => job.machine === machine.title),
         opened.has(machine.key),
+        tools,
         scope
       )
     ),
     more(totals.machines, machines.length),
-    elsewhere.length > 0 ? section('Other running jobs', undefined, runningJobs(elsewhere, scope)) : null,
+    elsewhere.length > 0 ? section('Other running jobs', undefined, runningJobs(elsewhere, tools, scope)) : null,
     totals.running > running.length
       ? section('Running', totals.running, more(totals.running, running.length))
       : null,
     totals.queued > 0
-      ? section('Queued', totals.queued, queuedJobs(queued, scope), more(totals.queued, queued.length))
+      ? section('Queued', totals.queued, queuedJobs(queued, tools, scope), more(totals.queued, queued.length))
       : null,
     totals.failures.length > 0
       ? section('Recent failures', undefined, failedJobs(failures, totals.failures, tools, scope))

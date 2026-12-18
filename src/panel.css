@@ -739,7 +739,7 @@ pre {
   align-items: center;
 }
 
-.actions button {
+:is(.actions, .settings) button {
   padding: 2px 8px;
   border: 1px solid var(--line);
   border-radius: 5px;
@@ -748,7 +748,7 @@ pre {
   font: inherit;
 }
 
-.actions button:hover {
+:is(.actions, .settings) button:hover {
   border-color: var(--muted);
 }
 
@@ -757,7 +757,7 @@ pre {
   background: color-mix(in srgb, var(--blue) 18%, var(--background));
 }
 
-.actions [aria-disabled] {
+:is(.actions, .settings) [aria-disabled] {
   border-color: var(--line);
   color: var(--muted);
   opacity: 0.6;
@@ -798,6 +798,84 @@ pre {
   justify-content: center;
   margin-top: 8px;
   font-size: 11px;
+}
+
+/* Actions */
+
+.settings {
+  display: grid;
+  gap: 4px;
+  margin: 4px 0;
+  font-size: 12px;
+}
+
+.settings li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 5.5em;
+  gap: 8px;
+  align-items: center;
+}
+
+.settings b {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* As wide for "Turn on" as for "Turn off". */
+.settings li button {
+  font-size: 11px;
+}
+
+.readings .actions,
+.hardware > .actions,
+.account .actions,
+.job .more > .actions {
+  margin: 5px 0;
+  font-size: 11px;
+}
+
+.strip {
+  flex: none;
+  max-height: 60vh;
+  padding: 9px 12px 10px;
+  overflow-y: auto;
+  border-top: 1px solid var(--line);
+  background: var(--row);
+  overflow-wrap: anywhere;
+}
+
+.strip.empty-strip {
+  padding: 0;
+  border: 0;
+}
+
+.strip .actions {
+  justify-content: flex-end;
+  margin-top: 7px;
+  font-size: 12px;
+}
+
+.strip .note {
+  margin-top: 2px;
+  color: var(--text);
+}
+
+.actions .confirm {
+  --tone: var(--blue);
+  border-color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 18%, var(--background));
+}
+
+.actions .confirm.danger {
+  --tone: var(--danger);
+}
+
+.outcome {
+  color: var(--tone);
+}
+
+.outcome.neutral {
+  color: var(--text);
 }
 
 /* Accounts */

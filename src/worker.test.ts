@@ -33,7 +33,8 @@ async function mount(options: Options = {}) {
     log: async (id: unknown) => {
       state.logIds.push(id)
       return { text: 'a secret', isCut: false }
-    }
+    },
+    change: async () => ({ kind: 'refused' as const, message: 'a secret' })
   }
   const worker = await mountWorker({
     default: (orca: OrcaWorkerApi) =>

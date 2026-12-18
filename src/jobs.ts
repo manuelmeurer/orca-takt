@@ -1,7 +1,8 @@
+import { cancelConsequences } from './action-words'
 import { view, type Child, type View } from './dom'
 import { ago, join, memory, since } from './format'
-import { logView, type LogTools } from './log-view'
-import { more, note, tone } from './parts'
+import { logView, type Tools } from './log-view'
+import { buttonRow, more, note, tone } from './parts'
 import { SHOWN_FAILURES } from './protocol'
 import type { Failure, Fleet, HistoryEntry, Job } from './protocol'
 import { hiddenNote, inScope, type Scope } from './this-project'
@@ -38,7 +39,15 @@ type LoggedPart = {
   onToggle: () => void
 }
 
-function jobRow(job: Job, columns: Child[], scope: Scope | null, logged?: LoggedPart): View {
+function cancelButton(job: Job, elementId: string, { controls }: Tools): View | null {
+  const offer = job.offers?.[0]
+  if (offer?.action.name !== 'cancel')
+    return null
+  const { job: id, isRunning } = offer.action
+  return buttonRow(controls.button(offer, `${elementId}-cancel`, () => cancelConsequences(job, id, isRunning)))
+}
+
+function jobRow(job: Job, columns: Child[], scope: Scope | null, tools: Tools, logged?: LoggedPart): View {
   const { key, title, priority, project, requestedBy, warning, waitShort, detail, facts } = job
   const { rowKey, keys, elementId } = logged ?? { rowKey: key, keys: [key], elementId: `job-${key}` }
   const reason = logged ? undefined : (waitShort ?? warning)
@@ -93,7 +102,8 @@ function jobRow(job: Job, columns: Child[], scope: Scope | null, logged?: Logged
         warning !== reason ? note(warning, 'warning-text') : null,
         note(requestedBy && `Requested by ${requestedBy}`),
         details.map((text, index) => view('p', { key: `${index}` }, text)),
-        ...(logged?.content(isOpen) ?? [])
+        ...(logged?.content(isOpen) ?? []),
+        cancelButton(job, elementId, tools)
       )
     )
   )
@@ -120,20 +130,20 @@ function jobList(label: string, rows: View[]): View | null {
   return rows.length > 0 ? view('ul', { class: 'jobs', 'aria-label': label }, rows) : null
 }
 
-function sizedJobs(label: string, jobs: Job[], scope: Scope | null): Child[] {
+function sizedJobs(label: string, jobs: Job[], tools: Tools, scope: Scope | null): Child[] {
   const shown = inScope(jobs, scope)
   return [
-    jobList(label, shown.map(job => jobRow(job, [...size(job), time(job.hint)], scope))),
+    jobList(label, shown.map(job => jobRow(job, [...size(job), time(job.hint)], scope, tools))),
     hiddenNote(jobs.length - shown.length)
   ]
 }
 
-export function runningJobs(jobs: Job[], scope: Scope | null): Child[] {
-  return sizedJobs('Running jobs', jobs, scope)
+export function runningJobs(jobs: Job[], tools: Tools, scope: Scope | null): Child[] {
+  return sizedJobs('Running jobs', jobs, tools, scope)
 }
 
-export function queuedJobs(jobs: Job[], scope: Scope | null): Child[] {
-  return sizedJobs('Queued jobs', jobs, scope)
+export function queuedJobs(jobs: Job[], tools: Tools, scope: Scope | null): Child[] {
+  return sizedJobs('Queued jobs', jobs, tools, scope)
 }
 
 /** "failed 5m ago" for one, "lost 1×, failed 2× · 5m ago" for several. */
@@ -167,12 +177,12 @@ function whenAndWhere(text: string, machine: string | undefined): View {
 }
 
 /** `totals` also counts the failures that `failures` leaves out. */
-export function failedJobs(failures: Failure[], totals: Fleet['totals']['failures'], tools: LogTools, scope: Scope | null): Child[] {
+export function failedJobs(failures: Failure[], totals: Fleet['totals']['failures'], tools: Tools, scope: Scope | null): Child[] {
   const shown = inScope(failures, scope).slice(0, SHOWN_FAILURES)
   const ofProject = total(inScope(totals, scope))
   const rows = shown.map(failure => {
     const { key, group, machine, badge, at } = failure
-    return jobRow(failure, [whenAndWhere(when(failure), machine)], scope, {
+    return jobRow(failure, [whenAndWhere(when(failure), machine)], scope, tools, {
       // Lasts when a newer failure joins.
       rowKey: group,
       // A job that fails while its row is open keeps it open, also in a row with earlier failures.
@@ -203,11 +213,11 @@ function historyState({ kind, badge, at }: HistoryEntry): string {
 }
 
 /** Open rows here and in the fleet's lists don't affect each other, also for the same job. */
-export function historyJobs(entries: HistoryEntry[], tools: LogTools, scope: Scope | null): View | null {
+export function historyJobs(entries: HistoryEntry[], tools: Tools, scope: Scope | null): View | null {
   const rows = entries.map(entry => {
     const { key, kind, badge, hint, machine } = entry
     const rowKey = `history-${key}`
-    return jobRow(entry, [whenAndWhere(historyState(entry), machine), time(hint)], scope, {
+    return jobRow(entry, [whenAndWhere(historyState(entry), machine), time(hint)], scope, tools, {
       rowKey,
       keys: [rowKey],
       elementId: rowKey,

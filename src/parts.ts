@@ -33,6 +33,15 @@ export function note(text: string | undefined, className = 'note'): View | null 
   return text ? view('p', { class: className }, text) : null
 }
 
+export function buttonRow(button: View | null, key?: string): View | null {
+  return button && view('div', { key, class: 'actions' }, button)
+}
+
+/** A setting's state, and the button that changes it. */
+export function settingRow(name: string, state: string, button: View | null): View {
+  return view('li', {}, view('span', {}, name), view('b', {}, state), button)
+}
+
 export function more(total: number, shown: number): View | null {
   return total > shown ? note(`${total - shown} more not shown`) : null
 }
