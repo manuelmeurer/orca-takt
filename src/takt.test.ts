@@ -267,9 +267,9 @@ describe('parsing', () => {
   test('groups repeated failures', () => {
     const failure = { title: 'Tests', machine: 'atlas', job: { project: 'engine' }, badge: 'failed' }
     const repeats = Array.from({ length: 8 }, (_, index) => ({ ...failure, id: `t${index}`, at: 100 - index }))
-    const others = ['a', 'b', 'c', 'd', 'e'].map((title, index) => ({ ...failure, title, id: title, at: 50 - index }))
+    const others = ['a', 'b', 'c', 'd'].map((title, index) => ({ ...failure, title, id: title, at: 50 - index }))
     const { failures = [] } = parseFleet({ rows: [], log: [...others, ...repeats] }) ?? {}
-    assert.deepEqual(failures.map(({ title }) => title), ['Tests', 'a', 'b', 'c', 'd', 'e'])
+    assert.deepEqual(failures.map(({ title }) => title), ['Tests', 'a', 'b', 'c', 'd'])
     assert.equal(failures[0]?.id, 't0')
     assert.deepEqual(failures[0]?.states, [{ name: 'failed', count: 8 }])
     assert.deepEqual(failures[0]?.earlier.map(({ at }) => at), [99, 98, 97, 96])
@@ -312,6 +312,31 @@ describe('parsing', () => {
     ])
     assert.deepEqual(failures.map(({ id }) => id), ['c', 'd'])
     assert.equal(totals?.history, 6)
+  })
+
+  test("keeps each project's newest failures, and counts all", () => {
+    const failed = (project: string, index: number) =>
+      ({ id: `${project}-${index}`, title: `${project} ${index}`, badge: 'failed', at: 1_000 - index, job: { project } })
+    const log = [
+      ...Array.from({ length: 30 }, (_, index) => failed('engine', index)),
+      ...Array.from({ length: 7 }, (_, index) => failed('web', 100 + index))
+    ]
+    const { failures = [], totals } = parseFleet({ rows: [], log }) ?? {}
+    assert.deepEqual(failures.map(({ id }) => id), [
+      ...[0, 1, 2, 3, 4].map(index => `engine-${index}`),
+      ...[100, 101, 102, 103, 104].map(index => `web-${index}`)
+    ])
+    assert.deepEqual(totals?.failures, [{ project: 'engine', count: 30 }, { project: 'web', count: 7 }])
+  })
+
+  test('events of machines push no job out of the history, where only the newest show', () => {
+    const jobs = Array.from({ length: 40 }, (_, index) => ({ id: `job-${index}`, kind: 'recent', badge: 'done', at: index }))
+    const events = Array.from({ length: 50 }, (_, index) => ({ id: `${index}`, kind: 'event', badge: 'failed', at: 100 + index }))
+    const { history = [], totals } = parseFleet({ rows: [], log: [...events, ...jobs] }) ?? {}
+    const ofKind = (kind: string) => history.filter(entry => entry.kind === kind).map(({ id }) => id)
+    assert.equal(ofKind('ended').length, 40)
+    assert.deepEqual(ofKind('event'), [49, 48, 47, 46, 45, 44, 43, 42, 41, 40].map(String))
+    assert.equal(totals?.history, 90)
   })
 
   test('tells who asked for a job, without its project', () => {
@@ -366,7 +391,11 @@ describe('parsing', () => {
     const texts = { title: long, subtitle: long, detail: long, hint: long, badge: long, warning: long, facts: many(long) }
     const row = { ...texts, host, provider: long, wait_short: long, id: long, machine: long, priority: long, who: long, job: { project: long, requested_by: long }, meters: many(meter), stats: many(stat) }
     const rows = ['machine', 'job', 'queue'].flatMap(kind => many({ ...row, kind }))
-    const log = many({ ...row, badge: 'failed' }).map((failed, index) => ({ ...failed, title: `${index}${long}` }))
+    const log = many({ ...row, badge: 'failed' }).map((failed, index) => ({
+      ...failed,
+      title: `${index}${long}`,
+      job: { ...failed.job, project: `${index}${long}` }
+    }))
     for (const answer of [parseFleet({ rows, log }), parseAccounts({ rows })]) {
       const json = JSON.stringify(answer)
       const bytes = new TextEncoder().encode(json).length
@@ -423,7 +452,7 @@ test('finds the running copy of this plugin', () => {
 test('keeps the totals of lists it cuts', () => {
   const rows = ['machine', 'job', 'queue'].flatMap(kind => Array.from({ length: 130 }, () => ({ kind })))
   const fleet = parseFleet({ rows })
-  assert.deepEqual(fleet?.totals, { machines: 130, running: 130, queued: 130, history: 0 })
+  assert.deepEqual(fleet?.totals, { machines: 130, running: 130, queued: 130, history: 0, failures: [] })
   assert.equal(fleet?.queued.length, 50)
   assert.equal(parseAccounts({ rows })?.total, 390)
 })

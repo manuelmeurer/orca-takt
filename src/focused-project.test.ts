@@ -5,12 +5,15 @@ import { projectKey } from './project-key'
 const listed = [
   { id: 'shop', name: 'Web Shop', path: '/code/web-shop' },
   { id: 'kit', name: 'kit', path: '/code/kit.git' },
-  { id: 'docs', name: 'docs', path: 'C:\\code\\Docs' }
+  { id: 'docs', name: 'docs', path: 'C:\\code\\Docs' },
+  { id: 'renamed', name: 'docs', path: '/code/manual' }
 ]
 
-test("knows a project by Orca's name and by its repository's folder", () => {
+test("knows a project by its repository's folder, and by Orca's name only without one", () => {
   const cases = [
-    [{ kind: 'worktree', path: '/workspaces/web-shop/new-cart', project: 'Web Shop', projectId: 'shop' }, ['web shop', 'web-shop']],
+    [{ kind: 'worktree', path: '/workspaces/web-shop/new-cart', project: 'Web Shop', projectId: 'shop' }, ['web-shop']],
+    // Another project's folder may be named so.
+    [{ kind: 'worktree', path: '/workspaces/docs/typo', project: 'docs', projectId: 'renamed' }, ['manual']],
     [{ kind: 'worktree', path: '/workspaces/kit/engine', project: 'kit', projectId: 'kit' }, ['kit']],
     [{ kind: 'worktree', path: 'C:\\workspaces\\Docs\\typo', project: 'docs', projectId: 'docs' }, ['docs']],
     // Orca lists at most 500 projects.
@@ -59,7 +62,7 @@ test('reads the focused project, and lists the workspaces again only after the f
   const { host, read } = await mount({
     context: () => ({ workspaceId, branch: 'main', displayName: 'main', terminals: [] })
   })
-  assert.deepEqual(await read(), { names: ['web shop', 'web-shop'] })
+  assert.deepEqual(await read(), { names: ['web-shop'] })
   await read()
   assert.equal(host.callsOf('workspace.list').length, 1)
   workspaceId = 'w2'

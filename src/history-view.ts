@@ -1,7 +1,7 @@
 import { view, type Child, type View } from './dom'
 import { historyJobs } from './jobs'
 import type { LogTools } from './log-view'
-import { emptyState, more, tone } from './parts'
+import { emptyState, more, note, tone } from './parts'
 import type { Fleet, HistoryEntry } from './protocol'
 import { hiddenNote, inScope, projectToggle, type Scope } from './this-project'
 
@@ -29,13 +29,20 @@ function counted(entries: HistoryEntry[]): string {
   return `${entries.length} recent ${noun}`
 }
 
+function unsearched(count: number): View | null {
+  return note(count > 0 ? (count === 1 ? '1 older entry was not searched' : `${count} older entries were not searched`) : undefined)
+}
+
 export function historyView({ history, totals, empty }: Fleet, filter: HistoryFilter, tools: LogTools, scope: Scope | null): Child[] {
   if (history.length === 0)
     return [emptyState('No recent jobs', empty)]
   const { search, isFailedOnly } = filter
   const ofProject = inScope(history, scope)
   const found = ofProject.filter(entry => matches(entry, search) && (!isFailedOnly || isFailed(entry)))
-  const isFiltered = search.trim() !== '' || isFailedOnly || (scope?.isOnly ?? false)
+  const isSearched = search.trim() !== '' || isFailedOnly
+  const isFiltered = isSearched || (scope?.isOnly ?? false)
+  const hidden = history.filter(entry => !ofProject.includes(entry))
+  const hiddenEvents = hidden.filter(({ kind }) => kind === 'event').length
 
   const change = (next: Partial<HistoryFilter>) => {
     Object.assign(filter, next)
@@ -74,7 +81,7 @@ export function historyView({ history, totals, empty }: Fleet, filter: HistoryFi
       scope ? projectToggle(scope) : null,
       view('span', { class: 'note', role: 'status' }, isFiltered ? `${found.length} of ${history.length} match` : counted(history))
     ),
-    hiddenNote(history.filter(entry => entry.kind !== 'event' && !ofProject.includes(entry)).length),
+    hiddenNote(hidden.length - hiddenEvents, hiddenEvents),
     found.length > 0
       ? historyJobs(found, tools, scope)
       : view(
@@ -83,6 +90,6 @@ export function historyView({ history, totals, empty }: Fleet, filter: HistoryFi
           view('strong', {}, 'No matching jobs'),
           view('div', { class: 'actions' }, view('button', { type: 'button', onclick: showAll }, 'Show all jobs'))
         ),
-    more(totals.history, history.length)
+    isSearched ? unsearched(totals.history - history.length) : more(totals.history, history.length)
   ]
 }

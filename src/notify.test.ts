@@ -9,10 +9,9 @@ import { parseJobs } from './notify-jobs'
 import { parseAccounts } from './parse'
 import type { Problem } from './protocol'
 import { createTakt } from './takt'
+import { HOUR, MINUTE } from './time'
 
 const SECOND = 1_000
-const MINUTE = 60 * SECOND
-const HOUR = 60 * MINUTE
 const START = Date.UTC(2026, 11, 18, 12)
 
 type Sent = { title: string; body: string }
@@ -25,7 +24,8 @@ afterEach(() => mounted?.deactivate())
 const settle = () => new Promise<void>(resolve => setTimeout(resolve, 2))
 
 async function mount(settings: Settings, { answer = (): unknown => ({ delivered: true }), accountsMs = HOUR } = {}) {
-  const state = { now: START, log: [] as Row[], rows: [] as Row[], fleetReads: 0, accountReads: 0, answer }
+  // `set` is by how much the clock was set forward, or back.
+  const state = { now: START, set: 0, log: [] as Row[], rows: [] as Row[], fleetReads: 0, accountReads: 0, answer }
   const host = mockHost({ settings, results: { 'notifications.show': () => state.answer() } })
   let notifier: Notifier | undefined
   let api: OrcaWorkerApi | undefined
@@ -36,7 +36,8 @@ async function mount(settings: Settings, { answer = (): unknown => ({ delivered:
         notifier = createNotifier(orca, {
           readFleet: () => (state.fleetReads += 1),
           readAccounts: () => (state.accountReads += 1),
-          now: () => state.now,
+          now: () => state.now + state.set,
+          steady: () => state.now,
           accountsMs
         })
       },
@@ -56,7 +57,7 @@ async function mount(settings: Settings, { answer = (): unknown => ({ delivered:
   }
   const read = async (problem: Problem | null = null) => {
     const jobs = parseJobs({ rows: state.rows, log: state.log })
-    await notifier?.fleet({ data: null, fetchedAt: state.now, problem }, jobs)
+    await notifier?.fleet({ data: null, fetchedAt: state.now + state.set, problem }, jobs)
   }
   const readAccounts = async (meters: Row[], { account = {} as Row, problem = null as Problem | null } = {}) => {
     const data = parseAccounts({ rows: [{ title: 'Claude Code', subtitle: 'Work', provider: 'claude', meters, ...account }] })
@@ -88,8 +89,8 @@ test('takes all jobs from a fleet reading, with the times Takt gives', async () 
     await takt.fleet()
     assert.deepEqual(takt.jobs(), {
       failed: [{ id: 'build-17', name: 'Package app', project: 'studio', isLost: false, endedAt: 1797601072844 }],
-      queued: [{ id: 'test-20', name: 'Integration tests', project: 'engine', createdAt: 1797601612844, wasRequeued: false }],
-      running: ['test-18', 'build-19']
+      queued: [{ id: 'test-20', name: 'Integration tests', project: 'engine', createdAt: 1797601612844, requeues: 0 }],
+      notWaiting: [{ id: 'test-18', requeues: 0 }, { id: 'build-19', requeues: 0 }]
     })
   } finally {
     rmSync(folder, { recursive: true })
@@ -217,6 +218,18 @@ test('drops what it gathered for a setting that is switched off', async () => {
   assert.equal(sent().length, 1)
 })
 
+test('misses no failure after the clock was set back', async () => {
+  const { state, read, pass, sent } = await mount({ notifyFailures: true })
+  state.log = [failure('old', START - MINUTE)]
+  await read()
+  state.set = -2 * HOUR
+  await pass(MINUTE)
+  assert.deepEqual(sent(), [])
+  state.log = [...state.log, failure('new', state.now + state.set)]
+  await pass(MINUTE)
+  assert.equal(sent().length, 1)
+})
+
 // Waiting jobs
 
 test('notifies once of a job that waits longer than set', async () => {
@@ -237,6 +250,7 @@ test('another number of minutes applies at once, but not to jobs already over it
   await pass(8 * MINUTE)
   state.rows.push(queued('b', state.now))
   await set('waitMinutes', 5)
+  assert.equal(state.fleetReads, 2)
   await pass(4 * MINUTE)
   assert.deepEqual(sent(), [])
   await pass(2 * MINUTE)
@@ -265,6 +279,65 @@ test("a job that shares another one's run is not waiting", async () => {
   state.rows = [queued('follower', START, { shares: 'lead' })]
   await pass(HOUR)
   assert.deepEqual(sent(), [])
+})
+
+test("a job that stops sharing another one's run waits from then on", async () => {
+  const { state, read, pass, sent } = await mount({ notifyWaits: true })
+  await read()
+  state.rows = [queued('follower', START, { shares: 'lead' })]
+  await pass(HOUR)
+  state.rows = [queued('follower', START)]
+  await pass(9 * MINUTE)
+  assert.deepEqual(sent(), [])
+  await pass(2 * MINUTE)
+  assert.match(sent()[0]?.body ?? '', /^Waiting 10m: /)
+})
+
+test('a job that waited too long from the start is told of once it ran and waits too long again', async () => {
+  const { state, read, pass, sent } = await mount({ notifyWaits: true })
+  const job = queued('a', START - HOUR)
+  state.rows = [job]
+  await read()
+  await pass(HOUR)
+  state.rows = [{ ...job, kind: 'job' }]
+  await pass(MINUTE)
+  state.rows = [queued('a', START - HOUR, { requeues: 1 })]
+  await pass(9 * MINUTE)
+  assert.deepEqual(sent(), [])
+  await pass(2 * MINUTE)
+  assert.equal(sent().length, 1)
+})
+
+test('a job that ran and was put back between two readings waits from then on', async () => {
+  for (const kind of ['queue', 'job']) {
+    const { state, read, pass, sent, worker } = await mount({ notifyWaits: true })
+    await read()
+    state.rows = [{ ...queued('a', START), kind }]
+    await pass(MINUTE)
+    state.now += 8 * HOUR
+    state.rows = [queued('a', START, { requeues: 1 })]
+    await read()
+    await pass(9 * MINUTE)
+    assert.deepEqual(sent(), [], kind)
+    await pass(2 * MINUTE)
+    assert.match(sent()[0]?.body ?? '', /^Waiting 10m: /)
+    await worker.deactivate()
+  }
+})
+
+test('setting the clock neither adds to a wait nor takes from it', async () => {
+  for (const set of [8 * HOUR, -8 * HOUR]) {
+    const { state, read, pass, sent, worker } = await mount({ notifyWaits: true })
+    await read()
+    state.rows = [queued('a', START)]
+    await pass(5 * MINUTE)
+    state.set = set
+    await pass(4 * MINUTE)
+    assert.deepEqual(sent(), [], `${set}`)
+    await pass(2 * MINUTE)
+    assert.match(sent()[0]?.body ?? '', /^Waiting 10m: /, `${set}`)
+    await worker.deactivate()
+  }
 })
 
 test('after a sleep, jobs get a minute to start before they count as waiting', async () => {
@@ -299,6 +372,28 @@ test('notifies once of a limit, and again after it fell', async () => {
   await readAccounts([weekly(20)])
   state.now += 10 * MINUTE
   await readAccounts([weekly(91)])
+  assert.equal(sent().length, 2)
+})
+
+test('a limit that goes up and down around 90% is told of once, until it fell below 85%', async () => {
+  const { state, readAccounts, sent } = await mount({ notifyLimits: true })
+  const counts = []
+  for (const used of [89, 90, 89, 90, 85, 90, 84, 89, 90]) {
+    await readAccounts([weekly(used)])
+    state.now += 10 * MINUTE
+    counts.push(sent().length)
+  }
+  assert.deepEqual(counts, [0, 1, 1, 1, 1, 1, 1, 1, 2])
+})
+
+test('a reset makes a limit new, however much of the next one is used', async () => {
+  const { state, readAccounts, sent } = await mount({ notifyLimits: true })
+  await readAccounts([weekly(50)])
+  await readAccounts([weekly(92)])
+  state.now += 4 * 24 * HOUR
+  await readAccounts([weekly(87, '6d 2h', 28)])
+  state.now += 10 * MINUTE
+  await readAccounts([weekly(91, '6d 1h', 28)])
   assert.equal(sent().length, 2)
 })
 

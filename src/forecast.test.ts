@@ -6,10 +6,7 @@ import { usedUpIn, windowLength } from './forecast'
 import { duration } from './format'
 import { limitsOf, timeLeft } from './limits'
 import { parseAccounts } from './parse'
-
-const MINUTE = 60_000
-const HOUR = 60 * MINUTE
-const DAY = 24 * HOUR
+import { DAY, HOUR, MINUTE } from './time'
 
 test('forecasts at the average pace, only before the reset', () => {
   // 60% in 3 of 5 hours: the rest lasts 2 more, which is when it resets.

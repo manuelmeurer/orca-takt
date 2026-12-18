@@ -1,13 +1,15 @@
 import type { OrcaWorkerApi } from 'orca/worker'
+import { errorMessage } from './error-message'
 import { duration, join, percent } from './format'
 import type { Jobs } from './notify-jobs'
 import { createFailureWatch, createLimitWatch, createQueueWatch } from './notify-watch'
 import type { Accounts, Snapshot } from './protocol'
+import { MINUTE } from './time'
 
 /** Reading accounts can start programs and switch accounts, so it is done rarely. */
-const ACCOUNTS_MS = 10 * 60_000
+const ACCOUNTS_MS = 10 * MINUTE
 /** What happens sooner after a notification is gathered for the next one. */
-const PAUSE_MS = 60_000
+const PAUSE_MS = MINUTE
 const MAX_LINES = 4
 /** Of a line, so that all fit into the 1,000 characters Orca allows. */
 const MAX_LINE = 160
@@ -55,13 +57,15 @@ type Options = {
   readFleet: () => void
   readAccounts: () => void
   now?: () => number
+  /** Goes on during sleep, and when the clock is set. */
+  steady?: () => number
   accountsMs?: number
 }
 
 export type Notifier = ReturnType<typeof createNotifier>
 
 export function createNotifier(orca: OrcaWorkerApi, options: Options) {
-  const { readFleet, readAccounts, now = Date.now, accountsMs = ACCOUNTS_MS } = options
+  const { readFleet, readAccounts, now = Date.now, steady = () => performance.now(), accountsMs = ACCOUNTS_MS } = options
   const failureWatch = createFailureWatch()
   const queueWatch = createQueueWatch()
   const limitWatch = createLimitWatch()
@@ -89,7 +93,7 @@ export function createNotifier(orca: OrcaWorkerApi, options: Options) {
         return
       // The next fleet reading tries again.
       isLoaded = false
-      const message = error instanceof Error ? error.message : String(error)
+      const message = errorMessage(error)
       if (message !== lastLoadError)
         orca.log(`Could not read the settings: ${message}`)
       lastLoadError = message
@@ -133,13 +137,11 @@ export function createNotifier(orca: OrcaWorkerApi, options: Options) {
   }
 
   async function send(): Promise<void> {
-    const pause = now() - sentAt
-    // Below zero the clock was set back.
-    if (isStopped || waiting.length === 0 || (pause >= 0 && pause < PAUSE_MS))
+    if (isStopped || waiting.length === 0 || steady() - sentAt < PAUSE_MS)
       return
     const items = waiting
     waiting = []
-    sentAt = now()
+    sentAt = steady()
     let refusal = ''
     try {
       const { delivered } = await orca.host.call('notifications.show', notification(items))
@@ -164,14 +166,14 @@ export function createNotifier(orca: OrcaWorkerApi, options: Options) {
       // With a problem, the data is an old reading.
       if (!problem && jobs) {
         const readAt = fetchedAt ?? now()
-        const limit = settings.waits ? settings.waitMinutes * 60_000 : null
+        const limit = settings.waits ? settings.waitMinutes * MINUTE : null
         if (settings.failures)
           for (const { name, project, isLost } of failureWatch.update(jobs, readAt))
             waiting.push({
               kind: isLost ? 'lost' : 'failed',
               line: `${isLost ? 'Lost' : 'Failed'}: ${join(name, project)}`
             })
-        for (const { name, project, waited } of queueWatch.update(jobs, readAt, limit))
+        for (const { name, project, waited } of queueWatch.update(jobs, readAt, steady(), limit))
           waiting.push({ kind: 'waiting', line: `Waiting ${duration(waited)}: ${join(name, project)}` })
       }
       await send()

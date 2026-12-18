@@ -1,3 +1,4 @@
+import { errorMessage } from './error-message'
 import { oldData } from './format'
 import type { Snapshot } from './protocol'
 
@@ -78,8 +79,7 @@ export function createPoll<Data>(options: PollOptions<Data>): Poll<Data> {
     try {
       snapshot = await request(false)
     } catch (error) {
-      const message = error instanceof Error ? error.message : undefined
-      snapshot = { ...snapshot, problem: { kind: 'worker', message } }
+      snapshot = { ...snapshot, problem: { kind: 'worker', message: errorMessage(error) } }
     }
     pending = false
     old = false

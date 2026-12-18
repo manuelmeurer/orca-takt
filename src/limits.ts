@@ -1,11 +1,10 @@
 import type { Meter } from './protocol'
+import { DAY, HOUR, MINUTE } from './time'
 
 /** Percent from which on a limit counts as nearly used up. */
 export const NEARLY_USED_UP = 90
-
-const MINUTE = 60_000
-const HOUR = 60 * MINUTE
-const DAY = 24 * HOUR
+/** It counts as that until it falls below this, so that one around the threshold is not told of again and again. */
+export const NO_LONGER_NEARLY = 85
 
 /** What a meter holds: the account's own limit, and those of single models in the same window. */
 export type Limit = {

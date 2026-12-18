@@ -1,11 +1,10 @@
 import { view, type Child, type View } from './dom'
 import { ago, join, memory, since } from './format'
 import { logView, type LogTools } from './log-view'
-import { note, tone } from './parts'
-import type { Failure, HistoryEntry, Job } from './protocol'
+import { more, note, tone } from './parts'
+import { SHOWN_FAILURES } from './protocol'
+import type { Failure, Fleet, HistoryEntry, Job } from './protocol'
 import { hiddenNote, inScope, type Scope } from './this-project'
-
-const SHOWN_FAILURES = 5
 
 /** By key, as a job's row is drawn anew when it goes from the queue to a machine, or fails. */
 const openJobs = new Set<string>()
@@ -150,15 +149,15 @@ function stateAt(state: string, at: number | undefined): string {
   return at === undefined ? state : `${state} ${ago(at)}`
 }
 
-function failureCount({ states }: Failure): number {
-  return states.reduce((sum, { count }) => sum + count, 0)
+function total(counts: { count: number }[]): number {
+  return counts.reduce((sum, { count }) => sum + count, 0)
 }
 
 function earlierFailures(failure: Failure): View | null {
-  const { earlier } = failure
+  const { earlier, states } = failure
   if (earlier.length === 0)
     return null
-  const hidden = failureCount(failure) - 1 - earlier.length
+  const hidden = total(states) - 1 - earlier.length
   const times = earlier.map(({ state, at }) => stateAt(state, at)).join(', ')
   return note(`Before that: ${times}${hidden > 0 ? ` and ${hidden} more` : ''}`)
 }
@@ -167,9 +166,11 @@ function whenAndWhere(text: string, machine: string | undefined): View {
   return view('span', { class: 'when' }, join(text, machine))
 }
 
-export function failedJobs(failures: Failure[], tools: LogTools, scope: Scope | null): Child[] {
-  const ofProject = inScope(failures, scope)
-  const rows = ofProject.slice(0, SHOWN_FAILURES).map(failure => {
+/** `totals` also counts the failures that `failures` leaves out. */
+export function failedJobs(failures: Failure[], totals: Fleet['totals']['failures'], tools: LogTools, scope: Scope | null): Child[] {
+  const shown = inScope(failures, scope).slice(0, SHOWN_FAILURES)
+  const ofProject = total(inScope(totals, scope))
+  const rows = shown.map(failure => {
     const { key, group, machine, badge, at } = failure
     return jobRow(failure, [whenAndWhere(when(failure), machine)], scope, {
       // Lasts when a newer failure joins.
@@ -184,10 +185,10 @@ export function failedJobs(failures: Failure[], tools: LogTools, scope: Scope | 
       onToggle: tools.redraw
     })
   })
-  const hidden = failures.filter(failure => !ofProject.includes(failure))
   return [
     jobList('Recent failures', rows),
-    hiddenNote(hidden.reduce((sum, failure) => sum + failureCount(failure), 0))
+    more(ofProject, total(shown.flatMap(({ states }) => states))),
+    hiddenNote(total(totals) - ofProject)
   ]
 }
 

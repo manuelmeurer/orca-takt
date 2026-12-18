@@ -89,7 +89,7 @@
       {
         "key": "notifyLimits",
         "title": "Notify when an account's limit is nearly used up",
-        "description": "At 90%, once until the limit resets. While this is on, the plugin asks Takt about your accounts every 10 minutes, even with the panel closed. For that, Takt may start codex and agy, and may switch accounts if you turned on its automatic switching.",
+        "description": "At 90%, once until the limit resets or falls below 85%. While this is on, the plugin asks Takt about your accounts every 10 minutes, even with the panel closed. For that, Takt may start codex and agy, and may switch accounts if you turned on its automatic switching.",
         "type": "boolean",
         "default": false
       }

@@ -1,10 +1,12 @@
+import { MINUTE } from './time'
+
 export function join(...parts: (string | undefined | false)[]): string {
   return parts.filter(Boolean).join(' · ')
 }
 
 /** Null within the first minute, also when the clock was set back since. */
 function age(at: number, now: number): string | null {
-  const minutes = Math.floor((now - at) / 60_000)
+  const minutes = Math.floor((now - at) / MINUTE)
   if (minutes < 1)
     return null
   if (minutes < 60)
@@ -25,7 +27,7 @@ export function since(at: number, now = Date.now()): string {
 
 /** As Takt words it, without a zero at the end: 12m, 2h 05m, 3d 2h, 3d. */
 export function duration(ms: number): string {
-  const minutes = Math.floor(ms / 60_000)
+  const minutes = Math.floor(ms / MINUTE)
   const hours = Math.floor(minutes / 60)
   const [large, small] =
     hours >= 24

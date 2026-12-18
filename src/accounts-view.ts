@@ -4,8 +4,8 @@ import { duration, join, percent } from './format'
 import { limitsOf, NEARLY_USED_UP, tooltipLines, type Limit } from './limits'
 import { emptyState, more, note, tone } from './parts'
 import type { Account, Accounts, Meter, Snapshot } from './protocol'
+import { MINUTE } from './time'
 
-const MINUTE = 60_000
 /** An older reading's time left is no longer right. */
 const MAX_AGE = 30_000
 /** How many colors src/panel.css has for providers. */

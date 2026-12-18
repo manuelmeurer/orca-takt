@@ -1,8 +1,8 @@
 // When a limit runs out at the average pace since its window began.
+import { DAY, HOUR } from './time'
 
-const HOUR = 3_600_000
 const SESSION = 5 * HOUR
-const WEEK = 7 * 24 * HOUR
+const WEEK = 7 * DAY
 
 /**
  * Windows whose length is sure. Takt names a Codex or Antigravity window "Session" whenever it is

@@ -12,14 +12,12 @@ function folders(path: string): string[] {
 
 /** Takt names a job's project after the main checkout's folder, also in a worktree, or after a bare repository. */
 export function projectNames({ kind, path, project, projectId }: Workspace, projects: Project[]): string[] {
-  const known = projects.filter(({ id }) => id === projectId)
+  const known = projects.find(({ id }) => id === projectId)
+  const repository = known && folders(known.path).at(-1)?.replace(/\.git$/, '')
   // Orca puts a worktree in a folder named after its repository.
   const unlisted = kind === 'folder' ? folders(path).at(-1) : folders(path).at(-2)
-  const names = [
-    project,
-    ...known.flatMap(({ name, path: repository }) => [name, folders(repository).at(-1)?.replace(/\.git$/, '')]),
-    known.length === 0 ? unlisted : undefined
-  ]
+  // A display name may be that of another project's folder, so it is only a guess.
+  const names = repository ? [repository] : [project, unlisted]
   return [...new Set(names.flatMap(name => (name ? projectKey(name) : [])))]
 }
 

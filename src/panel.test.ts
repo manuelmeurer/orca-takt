@@ -822,15 +822,46 @@ test("marks the focused project's jobs, and hides the others on request", async 
 
   find('button', 'History').onclick?.()
   assert.ok(text().includes('1 of 8 match'))
-  assert.ok(text().includes('6 jobs of other projects are hidden'))
+  assert.ok(text().includes('6 jobs of other projects and 1 machine event are hidden'))
 
   const again = await show(twoProjects(), { stored })
   assert.ok(again.text().includes('Engine 1'))
   await again.focusOn('web-shop')
   assert.ok(!again.text().includes('Engine 1'))
-  again.find('button', 'This project').onclick?.()
+  again.find('button', 'Only this project').onclick?.()
   assert.ok(again.text().includes('Engine 1'))
   assert.equal(stored.get('only-this-project'), 'false')
+})
+
+test("shows the focused project's failures behind many newer ones of another, and how many more there are", async () => {
+  const { focusOn, find, text } = await show(
+    answerWith(
+      ...Array.from({ length: 30 }, (_, index) => logged(`Newer ${index}`, `n-${index}`, index, 'failed', 'engine')),
+      ...Array.from({ length: 6 }, (_, index) => logged(`Older ${index}`, `o-${index}`, 100 + index, 'failed', 'shop')),
+      logged('Older 0', 'o-again', 200, 'failed', 'shop')
+    )
+  )
+  const lines = () => text().split('\n')
+  assert.ok(lines().includes('32 more not shown'))
+  await focusOn('shop')
+  find('button', 'Only this project').onclick?.()
+  assert.ok(text().includes('Older 4') && !text().includes('Older 5') && !text().includes('Newer'))
+  // The first row stands for two.
+  assert.ok(lines().includes('1 more not shown'))
+  assert.ok(lines().includes('30 jobs of other projects are hidden'))
+  find('button', 'Only this project').onclick?.()
+})
+
+test('says that a search leaves out older entries', async () => {
+  const jobs = (count: number) => Array.from({ length: count }, (_, index) => logged(`Job ${index}`, `j-${index}`, index))
+  const { find, text, change } = await show(answerWith(...jobs(90)), inHistory())
+  const lines = () => text().split('\n')
+  assert.ok(lines().includes('30 more not shown'))
+  find('input', '').type('nothing like it')
+  assert.ok(lines().includes('No matching jobs') && lines().includes('30 older entries were not searched'))
+  assert.ok(!text().includes('not shown'))
+  await change({ rows: [], log: jobs(61) })
+  assert.ok(lines().includes('1 older entry was not searched'))
 })
 
 test('shows everything without a focused workspace, a match or an answer', async () => {

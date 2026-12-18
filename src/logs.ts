@@ -1,3 +1,4 @@
+import { errorMessage } from './error-message'
 import type { LogAnswer } from './protocol'
 
 export type Logs = {
@@ -18,7 +19,7 @@ export function createLogs({ request, onChange }: Options): Logs {
     try {
       entry.answer = await request(id)
     } catch (error) {
-      entry.answer = { problem: { kind: 'worker', message: error instanceof Error ? error.message : undefined } }
+      entry.answer = { problem: { kind: 'worker', message: errorMessage(error) } }
     }
     if (held.get(id) === entry)
       onChange()

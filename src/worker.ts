@@ -1,4 +1,5 @@
 import type { OrcaWorkerApi } from 'orca/worker'
+import { errorMessage } from './error-message'
 import { createNotifier } from './notify'
 import { createProjectReader } from './focused-project'
 import { openPanel } from './open-panel'
@@ -64,7 +65,7 @@ export function start(
     } catch (error) {
       // The next reading tries again.
       shown = ''
-      const message = error instanceof Error ? error.message : String(error)
+      const message = errorMessage(error)
       if (message !== lastError)
         orca.log(`Could not update the status bar: ${message}`)
       lastError = message
@@ -106,7 +107,7 @@ export function start(
     try {
       await open()
     } catch (error) {
-      orca.log(`Could not open the panel: ${error instanceof Error ? error.message : error}`)
+      orca.log(`Could not open the panel: ${errorMessage(error)}`)
       throw error
     }
   })

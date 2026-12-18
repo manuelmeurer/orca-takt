@@ -11,6 +11,7 @@ What users notice, newest first. Each version's entry is also its GitHub release
 - A job's details say who asked for it, such as "Requested by Claude Code".
 - Notifications, all off until you turn them on in the plugin's settings: when a job fails, when one waits long in the queue, and when an account's limit is nearly used up. Several at once become one.
 - Accounts say when a limit would run out before it resets, such as "At this pace, used up in about 14h, before it resets".
+- Updating asks you to approve new access: to show notifications, to read the plugin's own settings, which say which ones you want, and to see which project the focused workspace belongs to.
 
 ## 0.1.0 (2026-12-18)
 

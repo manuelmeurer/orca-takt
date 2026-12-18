@@ -46,7 +46,7 @@ export function fleetView(fleet: Fleet, tools: LogTools, scope: Scope | null): C
       ? view(
           'div',
           { class: 'actions filters' },
-          projectToggle(scope, 'Only this project'),
+          projectToggle(scope),
           scope.isOnly ? note(`Only jobs of ${scope.name}`) : null
         )
       : null,
@@ -67,6 +67,8 @@ export function fleetView(fleet: Fleet, tools: LogTools, scope: Scope | null): C
     totals.queued > 0
       ? section('Queued', totals.queued, queuedJobs(queued, scope), more(totals.queued, queued.length))
       : null,
-    failures.length > 0 ? section('Recent failures', undefined, failedJobs(failures, tools, scope)) : null
+    totals.failures.length > 0
+      ? section('Recent failures', undefined, failedJobs(failures, totals.failures, tools, scope))
+      : null
   ]
 }

@@ -1,9 +1,10 @@
 // Each watch is told of every good reading and answers with what is new in it. All times are in ms.
-import { limitsOf, NEARLY_USED_UP, type Limit } from './limits'
+// What the first reading has, also the first after `restart`, is never new.
+import { limitsOf, NEARLY_USED_UP, NO_LONGER_NEARLY, type Limit } from './limits'
 import type { FailedJob, Jobs, QueuedJob } from './notify-jobs'
 import type { Accounts } from './protocol'
+import { MINUTE } from './time'
 
-const MINUTE = 60_000
 /** Far more than Takt lists. */
 const MAX_REMEMBERED = 1_000
 /** How far the clock of Takt's coordinator may be behind. */
@@ -36,18 +37,20 @@ function createMemory<Value>() {
 
 export function createFailureWatch() {
   const known = createMemory<true>()
-  let since: number | undefined
+  let isFirst = true
+  let start = 0
   return {
-    /** Takes what the next reading has as known. */
     restart(): void {
-      since = undefined
+      isFirst = true
     },
     update({ failed }: Jobs, now: number): FailedJob[] {
-      const isFirst = since === undefined
-      const start = (since ??= now)
+      const wasFirst = isFirst
+      isFirst = false
+      // The clock may be set back later.
+      start = wasFirst ? now : Math.min(start, now)
       return failed.filter(({ id, endedAt = now }) => {
         // A failure from before may be missing in the first reading and listed later.
-        const isNew = !isFirst && !known.has(id) && endedAt >= start - CLOCK_SKEW
+        const isNew = !wasFirst && !known.has(id) && endedAt >= start - CLOCK_SKEW
         known.set(id, true)
         return isNew
       })
@@ -57,11 +60,12 @@ export function createFailureWatch() {
 
 export type WaitingJob = QueuedJob & { waited: number }
 
+/** Counts by `steady`, the time on a clock that nobody sets, also for `createdAt`, which is by the other one. */
 export function createQueueWatch() {
   const told = createMemory<true>()
   /** Since when the jobs of the last reading wait. */
-  let since = new Map<string, number>()
-  /** These waited too long already when the watch started. */
+  let last = new Map<string, { since: number; requeues: number }>()
+  /** These have waited too long since the first reading. */
   let ignored = new Set<string>()
   let isFirst = true
   let readAt: number | undefined
@@ -71,26 +75,29 @@ export function createQueueWatch() {
       isFirst = true
     },
     /** `limit` is null while nobody wants to know. */
-    update({ queued, running }: Jobs, now: number, limit: number | null): WaitingJob[] {
-      if (readAt !== undefined && (now < readAt || now - readAt > GAP))
-        steadyFrom = now + CATCH_UP
-      readAt = now
-      // A job that goes back to the queue waits from then on.
-      const last = since
-      since = new Map(running.map(id => [id, now]))
-      for (const { id, createdAt, wasRequeued } of queued)
-        since.set(id, last.get(id) ?? (wasRequeued ? now : (createdAt ?? now)))
+    update({ queued, notWaiting }: Jobs, now: number, steady: number, limit: number | null): WaitingJob[] {
+      if (readAt !== undefined && steady - readAt > GAP)
+        steadyFrom = steady + CATCH_UP
+      readAt = steady
+      const next: typeof last = new Map(notWaiting.map(({ id, requeues }) => [id, { since: steady, requeues }]))
+      const waiting = queued.map(job => {
+        const { id, createdAt = now, requeues } = job
+        const before = last.get(id)
+        // It may have run and gone back between two readings.
+        const isBack = requeues > (before?.requeues ?? 0)
+        const since = isBack ? steady : (before?.since ?? steady - Math.max(0, now - createdAt))
+        next.set(id, { since, requeues })
+        return { ...job, waited: steady - since }
+      })
+      last = next
       if (limit === null)
         return []
-      const late = queued
-        .map(job => ({ ...job, waited: now - (since.get(job.id) ?? now) }))
-        .filter(({ waited }) => waited > limit)
-      if (isFirst) {
-        isFirst = false
-        ignored = new Set(late.map(({ id }) => id))
-        return []
-      }
-      if (now < steadyFrom)
+      const late = waiting.filter(({ waited }) => waited > limit)
+      const wasFirst = isFirst
+      isFirst = false
+      // One that ran since and waits too long again is new.
+      ignored = new Set(late.flatMap(({ id }) => (wasFirst || ignored.has(id) ? id : [])))
+      if (steady < steadyFrom)
         return []
       const fresh = late.filter(({ id }) => !told.has(id) && !ignored.has(id))
       for (const { id } of late)
@@ -107,7 +114,7 @@ export function createLimitWatch() {
   const seen = createMemory<{ isHigh: boolean; reset?: string; resetsAt?: number }>()
   return {
     restart: seen.clear,
-    /** Only what it saw below the threshold, or before a reset, can be new. */
+    /** Each limit has its own first reading, as Takt can't always read all accounts. */
     update({ accounts }: Accounts, now: number): HighLimit[] {
       const limits = new Map<string, HighLimit>()
       for (const { key, title, subtitle, meters } of accounts)
@@ -123,7 +130,6 @@ export function createLimitWatch() {
         if (used === null || isDue)
           return []
         const last = seen.get(id)
-        const isHigh = used >= NEARLY_USED_UP
         const resetsAt = resetsIn === undefined ? undefined : now + resetsIn
         // Both must change: the date also does by a minute, and the time left after a sleep during the reading.
         const wasReset =
@@ -131,8 +137,10 @@ export function createLimitWatch() {
           resetsAt !== undefined &&
           last.reset !== reset &&
           resetsAt - last.resetsAt > RESET_MOVED
+        const wasHigh = last?.isHigh === true && !wasReset
+        const isHigh = used >= (wasHigh ? NO_LONGER_NEARLY : NEARLY_USED_UP)
         seen.set(id, { isHigh, reset, resetsAt })
-        return isHigh && last && (!last.isHigh || wasReset) ? [limit] : []
+        return last && isHigh && !wasHigh ? [limit] : []
       })
     }
   }

@@ -1,5 +1,8 @@
 // The panel <-> worker contract: src/panel.ts and src/worker.ts both read it.
 
+/** Rows of recent failures, also while those of other projects are hidden. */
+export const SHOWN_FAILURES = 5
+
 export type Meter = {
   name: string
   /** Percent, 0-100; null when Takt gave no number. */
@@ -86,16 +89,23 @@ export type Fleet = {
   /** Takt's own hint for an empty list. */
   empty?: string
   /** Before long lists are cut. */
-  totals: { machines: number; running: number; queued: number; history: number }
+  totals: {
+    machines: number
+    running: number
+    queued: number
+    history: number
+    /** Failed jobs, by project. */
+    failures: { project?: string; count: number }[]
+  }
   machines: Machine[]
   running: Job[]
   queued: Job[]
   failures: Failure[]
-  /** Unfinished jobs, then the rest from newest to oldest. */
+  /** Unfinished jobs, then the rest from newest to oldest, with only the newest events. */
   history: HistoryEntry[]
 }
 
-/** Takt names a job's project after its repository's folder, so one of these names is likely Takt's. */
+/** Takt names a job's project after its repository's folder. Several names are guesses, when that is not known. */
 export type FocusedProject = { names: string[] }
 
 export type Account = Entry & { provider?: string; meters: Meter[] }

@@ -1,4 +1,6 @@
 // Takes from Takt's JSON only what the panel shows. Every field may be missing or of another type.
+import { projectKey } from './project-key'
+import { SHOWN_FAILURES } from './protocol'
 import type { Account, Accounts, Failure, Fleet, Gpu, HistoryEntry, Job, LoggedJob, Machine, Meter, Stat } from './protocol'
 
 type Json = Record<string, unknown>
@@ -10,9 +12,12 @@ const MAX_ACCOUNTS = 20
 const MAX_PARTS = 6
 const MAX_MARKERS = 4
 const MAX_SAMPLES = 20
-/** More than the panel shows at once, as it may leave out those of other projects. */
-const MAX_FAILURES = 12
+/** Far more than Takt logs. */
+const MAX_FAILED = 200
+const MAX_FAILURES = 50
 const MAX_HISTORY = 60
+/** Of those, what happened to machines. */
+const MAX_EVENTS = 10
 /** Leaves room for what src/takt.ts adds. */
 const MAX_BYTES = 1_040_000
 const MAX_EARLIER = 4
@@ -255,7 +260,24 @@ function failures(rows: Json[]): Failure[] {
     if (known.earlier.length < MAX_EARLIER)
       known.earlier.push(compact({ state, at: item.at }))
   }
-  return [...groups.values()].slice(0, MAX_FAILURES)
+  // The panel may show those of one project only.
+  const perProject = new Map<string, number>()
+  return [...groups.values()]
+    .filter(({ project = '' }) => {
+      const count = (perProject.get(projectKey(project)) ?? 0) + 1
+      perProject.set(projectKey(project), count)
+      return count <= SHOWN_FAILURES
+    })
+    .slice(0, MAX_FAILURES)
+}
+
+function failuresByProject(rows: Json[]): Fleet['totals']['failures'] {
+  const counts = new Map<string | undefined, number>()
+  for (const row of rows) {
+    const project = isObject(row.job) ? label(row.job.project) : undefined
+    counts.set(project, (counts.get(project) ?? 0) + 1)
+  }
+  return [...counts].map(([project, count]) => compact({ project, count }))
 }
 
 function byteLength(value: unknown): number {
@@ -273,6 +295,18 @@ function fitting<Item>(items: Item[], maxBytes: number): Item[] {
   return end < 0 ? items : items.slice(0, end)
 }
 
+/** Takes rows from newest to oldest. What does not fit is an event or an old job. */
+function history(rows: Json[], maxBytes: number): HistoryEntry[] {
+  const ofKind = (kind: HistoryEntry['kind']) => rows.filter(row => entryKind(row) === kind)
+  const chosen = [...ofKind('unfinished'), ...ofKind('ended'), ...ofKind('event').slice(0, MAX_EVENTS)]
+  const entries = fitting(list(chosen, MAX_HISTORY, historyEntry), maxBytes)
+  const isUnfinished = ({ kind }: HistoryEntry) => kind === 'unfinished'
+  return [
+    ...entries.filter(isUnfinished),
+    ...entries.filter(entry => !isUnfinished(entry)).sort((first, second) => (second.at ?? 0) - (first.at ?? 0))
+  ]
+}
+
 function isAnswer(json: unknown): json is Json {
   return isObject(json) && (Array.isArray(json.rows) || typeof json.summary === 'string')
 }
@@ -286,21 +320,22 @@ export function parseFleet(json: unknown): Fleet | null {
   const running = ofKind('job')
   const queued = ofKind('queue')
   const log = objects(json.log).sort((first, second) => (number(second.at) ?? 0) - (number(first.at) ?? 0))
-  const isUnfinished = (row: Json) => entryKind(row) === 'unfinished'
-  const history = [...log.filter(isUnfinished), ...log.filter(row => !isUnfinished(row))]
+  const failed = log.filter(isFailure).slice(0, MAX_FAILED)
   const fleet = {
     summary: text(json.summary),
     wait: text(json.wait),
     empty: text(json.empty),
-    totals: { machines: machines.length, running: running.length, queued: queued.length, history: history.length },
+    totals: { machines: machines.length, running: running.length, queued: queued.length, history: log.length, failures: failuresByProject(failed) },
     machines: list(machines, MAX_MACHINES, row => machine(row, running)),
     running: list(running, MAX_JOBS, job),
-    queued: list(queued, MAX_JOBS, job),
-    failures: failures(log.filter(isFailure))
+    queued: list(queued, MAX_JOBS, job)
   }
+  const left = MAX_BYTES - byteLength(fleet)
+  const recentFailures = fitting(failures(failed), left / 2)
   return compact({
     ...fleet,
-    history: fitting(list(history, MAX_HISTORY, historyEntry), MAX_BYTES - byteLength(fleet))
+    failures: recentFailures,
+    history: history(log, left - byteLength(recentFailures))
   })
 }
 

@@ -8,10 +8,15 @@ export type WatchedJob = { id: string; name: string; project?: string }
 export type FailedJob = WatchedJob & { isLost: boolean; endedAt?: number }
 export type QueuedJob = WatchedJob & {
   createdAt?: number
-  /** It ran before and was put back, so `createdAt` does not say how long it has waited. */
-  wasRequeued: boolean
+  /** How often it ran and was put back. After that, `createdAt` does not say how long it has waited. */
+  requeues: number
 }
-export type Jobs = { failed: FailedJob[]; queued: QueuedJob[]; running: string[] }
+export type Jobs = {
+  failed: FailedJob[]
+  queued: QueuedJob[]
+  /** Those that run, or share another job's run. */
+  notWaiting: { id: string; requeues: number }[]
+}
 
 type Json = Record<string, unknown>
 
@@ -24,6 +29,10 @@ export function parseJobs(json: unknown): Jobs {
       const project = label(details.project)
       return row.kind === kind && id ? [{ row, details, job: { id, name: text(row.title, MAX_NAME) ?? id, project } }] : []
     })
+  const requeues = (details: Json) => amount(details.requeues) ?? 0
+  const queue = jobs(rows, 'queue')
+  // These wait for another job's run to end, not for a machine.
+  const isSharing = ({ details }: { details: Json }) => text(details.shares) !== undefined
   return {
     // Takt's log also has events of machines, with the badge "failed".
     failed: jobs(log, 'recent')
@@ -35,14 +44,16 @@ export function parseJobs(json: unknown): Jobs {
         isLost: row.badge === 'lost',
         endedAt: amount(details.ended) ?? amount(row.at)
       })),
-    queued: jobs(rows, 'queue')
-      // These wait for another job's run to end, not for a machine.
-      .filter(({ details }) => !text(details.shares))
+    queued: queue
+      .filter(row => !isSharing(row))
       .map(({ details, job }) => ({
         ...job,
         createdAt: amount(details.created) || undefined,
-        wasRequeued: (amount(details.requeues) ?? 0) > 0
+        requeues: requeues(details)
       })),
-    running: jobs(rows, 'job').map(({ job }) => job.id)
+    notWaiting: [...jobs(rows, 'job'), ...queue.filter(isSharing)].map(({ details, job }) => ({
+      id: job.id,
+      requeues: requeues(details)
+    }))
   }
 }

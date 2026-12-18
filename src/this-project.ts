@@ -11,7 +11,7 @@ export type Scope = {
   name: string
   /** Whether the jobs of other projects are hidden. */
   isOnly: boolean
-  has(job: Job): boolean
+  has(job: Pick<Job, 'project'>): boolean
   setOnly(isOnly: boolean): void
 }
 
@@ -23,7 +23,7 @@ export function createThisProject({ request, onChange }: Options) {
   let isReading = false
   let isOutdated = false
 
-  const has = ({ project }: Job) => project !== undefined && names.includes(projectKey(project))
+  const has = ({ project }: Pick<Job, 'project'>) => project !== undefined && names.includes(projectKey(project))
 
   return {
     /** After the focus moved, one request at a time. */
@@ -44,8 +44,8 @@ export function createThisProject({ request, onChange }: Options) {
       isReading = false
     },
 
-    scope({ running, queued, failures, history }: Fleet): Scope | null {
-      const name = [...running, ...queued, ...failures, ...history].find(has)?.project
+    scope({ running, queued, totals, history }: Fleet): Scope | null {
+      const name = [...running, ...queued, ...totals.failures, ...history].find(has)?.project
       if (!name)
         return null
       return {
@@ -62,17 +62,21 @@ export function createThisProject({ request, onChange }: Options) {
   }
 }
 
-export function inScope<Item extends Job>(jobs: Item[], scope: Scope | null): Item[] {
+export function inScope<Item extends Pick<Job, 'project'>>(jobs: Item[], scope: Scope | null): Item[] {
   return scope?.isOnly ? jobs.filter(scope.has) : jobs
 }
 
-export function hiddenNote(count: number): View | null {
-  if (count === 0)
+export function hiddenNote(jobs: number, events = 0): View | null {
+  const hidden = [
+    jobs > 0 && (jobs === 1 ? '1 job of another project' : `${jobs} jobs of other projects`),
+    events > 0 && (events === 1 ? '1 machine event' : `${events} machine events`)
+  ].filter(Boolean)
+  if (hidden.length === 0)
     return null
-  return note(count === 1 ? '1 job of another project is hidden' : `${count} jobs of other projects are hidden`, 'note hidden-jobs')
+  return note(`${hidden.join(' and ')} ${jobs + events === 1 ? 'is' : 'are'} hidden`, 'note hidden-jobs')
 }
 
-export function projectToggle({ name, isOnly, setOnly }: Scope, label = 'This project'): View {
+export function projectToggle({ name, isOnly, setOnly }: Scope): View {
   return view(
     'button',
     {
@@ -82,6 +86,6 @@ export function projectToggle({ name, isOnly, setOnly }: Scope, label = 'This pr
       title: isOnly ? `Only jobs of ${name} are shown` : `Show only jobs of ${name}`,
       onclick: () => setOnly(!isOnly)
     },
-    label
+    'Only this project'
   )
 }
