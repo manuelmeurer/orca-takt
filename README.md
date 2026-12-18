@@ -1,0 +1,62 @@
+# Sidebar for Takt
+
+An unofficial [Orca](https://orca.dev) plugin that shows what [Takt](https://takt.now) is doing. It is not made or endorsed by Takt's author. It has no controls that change anything: it cannot cancel jobs, switch accounts or change machines.
+
+![Two panels: the fleet with charts, bars and jobs, and agent accounts with their usage](images/cover.png)
+
+- **Fleet:** machines with their state, recent CPU, memory, GPU, disk and network history, and what each running job reserved, colored by priority. Below them queued jobs with the reason they wait, and recent failures. Expand a row for details, or close a machine to one line.
+- **Accounts:** usage of your agent accounts, with reset times, warnings and limits for single models. Expand an account for the exact reset dates.
+- **Status bar:** "2 running · 1 queued". Press it to open the panel; this works only while a workspace is showing. When Takt can't be read, it names the problem instead of showing old counts.
+
+The panel refreshes the fleet every 2 seconds and accounts every 10, each only while its view is showing. On a CPU or memory bar, the tick marks what is in use, and the hatched part is kept free for the person using an Interactive machine. The status bar item is refreshed every 15 seconds otherwise.
+
+A machine that Takt has history for opens by itself when it runs a job, and stays open until you close it. If no job has run since the panel was opened, the first such machine is open. All others show one line until you open them.
+
+## Install
+
+> [!WARNING]
+> This plugin runs a worker outside Orca's sandbox, with **your user account's full access**. Orca asks you to approve that. See [Access](#access) for what it starts.
+
+In Orca, turn on plugins under Settings → Plugins, then add this Git URL:
+
+```
+https://github.com/manuelmeurer/orca-takt.git
+```
+
+## Requirements
+
+- macOS with the Orca desktop app 1.4.313 or newer
+- Takt (tested with 0.2.0), as `takt` on Orca's `PATH`, in `/opt/homebrew/bin` or in `/usr/local/bin`
+- Takt's default state folder: a custom `TAKT_STATE_DIR` does not reach the plugin, because Orca does not pass it on to plugin workers
+
+## Access
+
+The plugin has a worker, which Orca runs outside its sandbox with **your user account's full access**. Orca keeps it running while the plugin is enabled, because of the status bar item. It starts only these programs, without a shell:
+
+- `takt panel --json fleet` and `takt panel --json accounts`
+- `orca plugin list --json` and `orca plugin open <this plugin>`, when you press the status bar item or run the "Show Takt panel" command
+
+Reading accounts is not always passive on Takt's side. Every few minutes Takt itself starts `codex` and `agy` to ask for current usage, and if you turned on Takt's automatic account switching, a reading can trigger a switch.
+
+It asks for no Orca capabilities and stores only which view was open last.
+
+## Develop
+
+There is no build step.
+
+```sh
+orca plugin dev watch .    # load it into Orca, reload on save; Ctrl-C unloads it
+orca plugin validate .
+takt run --feature darwin --isolation native --name "orca-takt: tests" -- orca plugin test .
+takt run --feature darwin --isolation native --name "orca-takt: check" -- orca plugin check .
+```
+
+The last two run on the Mac itself (`--isolation native`), because Takt's sandbox cannot start the installed Orca app.
+
+The panel is a plain web page, `src/panel.html`, in Orca's sandboxed frame. `src/dom.ts` updates it in place, so a refresh keeps focus, open rows and scroll positions. Its tests run in Node against `src/dom-stub.ts`, which knows nothing of layout: look at visual changes with `orca plugin shot .`.
+
+`src/demo-data.ts` holds synthetic data from `takt panel --json --demo`. Never commit real output, which names your machines and projects.
+
+## License
+
+[MIT](LICENSE)

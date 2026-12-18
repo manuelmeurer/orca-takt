@@ -1,0 +1,67 @@
+{
+  "manifestVersion": 2,
+  "id": "takt-sidebar",
+  "name": "Sidebar for Takt",
+  "version": "0.1.0",
+  "description": "Unofficial. Shows Takt's machines, jobs, queue and agent account usage in the sidebar, and job counts in the status bar.",
+  "license": "MIT",
+  "repository": "https://github.com/manuelmeurer/orca-takt",
+  "icon": "images/icon.png",
+  "cover": {
+    "path": "images/cover.png",
+    "alt": "Dark panels side by side: a machine with history charts, bars split by job and three running jobs; four agent accounts with usage bars and reset times"
+  },
+  "screenshots": [
+    {
+      "path": "images/fleet-dark.png",
+      "alt": "Dark panels side by side: one machine with charts, reservation bars and jobs; three machines on one line each, above a job waiting for GPU memory",
+      "caption": "Every machine in detail, or on one line",
+      "theme": "dark"
+    },
+    {
+      "path": "images/fleet-light.png",
+      "alt": "Light panels side by side: one machine with charts, reservation bars and jobs; three machines on one line each, above a job waiting for GPU memory",
+      "caption": "Every machine in detail, or on one line",
+      "theme": "light"
+    },
+    {
+      "path": "images/queue.png",
+      "alt": "Four queued jobs with the reason each waits and three recent failures; beside it, a notice that the coordinator can't be reached, above 2 minute old data",
+      "caption": "Why jobs wait, what failed, and how old the data is"
+    }
+  ],
+  "engines": {
+    "orca": ">=1.4.313"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "takt",
+        "title": "Takt",
+        "icon": "gauge",
+        "entry": "src/panel.html",
+        "ui": "html"
+      }
+    ],
+    "commands": [
+      {
+        "id": "open",
+        "title": "Show Takt panel",
+        "when": "workspace"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "fleet",
+        "text": "Takt",
+        "icon": "gauge",
+        "tooltip": "Takt: no reading yet",
+        "command": "open"
+      }
+    ]
+  },
+  "capabilities": []
+}
