@@ -57,6 +57,13 @@ The panel is a plain web page, `src/panel.html`, in Orca's sandboxed frame. `src
 
 `src/demo-data.ts` holds synthetic data from `takt panel --json --demo`. Never commit real output, which names your machines and projects.
 
+## Release
+
+1. In `CHANGELOG.md`, turn "Unreleased" into the new version with its date, and add an empty "Unreleased" above it.
+2. Set the same `version` in `orca-plugin.json`, run the tests and checks above, commit and push.
+3. Tag that commit and push the tag: `git tag -a v1.2.3 -m v1.2.3 && git push origin v1.2.3`. Orca's community catalog lists the newest tag; a listed version never changes, so fix mistakes in a new one.
+4. Create the GitHub release with the version's changelog entry as its text: `gh release create v1.2.3 --verify-tag --title v1.2.3 --notes-file -`.
+
 ## License
 
 [MIT](LICENSE)

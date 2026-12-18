@@ -1,0 +1,13 @@
+# Changelog
+
+What users notice, newest first. Each version's entry is also its GitHub release text. Keep it plain and under 2,000 characters, the limit of Orca's "What's new" section.
+
+## Unreleased
+
+## 0.1.0 (2026-12-18)
+
+First release.
+
+- Fleet: machines with recent CPU, memory, GPU, disk and network history, what each running job reserved, queued jobs with the reason they wait, and recent failures.
+- Accounts: usage of your agent accounts, with reset times, warnings and limits for single models.
+- Status bar: counts of running and queued jobs, or the problem when Takt can't be read. Press it to open the panel.
