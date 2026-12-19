@@ -583,6 +583,7 @@ small {
 
 .job.mine {
   background: color-mix(in srgb, var(--blue) 13%, var(--background));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 60%, transparent);
 }
 
 .job.mine summary:hover {
@@ -590,6 +591,9 @@ small {
 }
 
 .mine .project {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--blue) 28%, transparent);
   color: var(--text);
   font-weight: 550;
 }

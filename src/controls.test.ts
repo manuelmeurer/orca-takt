@@ -291,7 +291,7 @@ test("explains each of a machine's actions, and shows the settings' state", asyn
   for (const [machine, label, expected] of answers) {
     const section = find('section', machine)
     const details = section.everything().filter(element => element.tag === 'details')
-    details.slice(0, 1).concat(details.filter(element => element.children[0]?.textContent === 'Settings')).forEach(element => element.setAttribute('open', ''))
+    details.slice(0, 1).concat(details.filter(element => element.children[0]?.textContent === 'Machine settings')).forEach(element => element.setAttribute('open', ''))
     labelled(label)?.onclick?.()
     for (const words of expected)
       assert.ok(strip().includes(words), `${label}: ${words}`)

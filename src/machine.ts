@@ -182,7 +182,7 @@ function settingsPart(machine: Machine, jobs: Job[], tools: Tools): View | null 
   return view(
     'details',
     { class: 'readings' },
-    view('summary', { id: `machine-${key}-settings` }, view('span', { class: 'note' }, 'Settings')),
+    view('summary', { id: `machine-${key}-settings` }, view('span', { class: 'note' }, 'Machine settings')),
     view('ul', { class: 'settings' }, ...rows),
     buttonRow(offerButton('sleep', machine, tools)),
     note(sleepNote || undefined),

@@ -22,7 +22,7 @@ A machine that Takt has history for opens by itself when it runs a job, and stay
 Open a row to see what can be done with it. The panel shows only what Takt says is possible, and asks before each change, at its lower edge.
 
 - **A running or queued job:** cancel it, in the Fleet or History view. It does not start again by itself.
-- **A machine:** wake it. Under its "Settings", put it to sleep while no job runs on it, or turn these on or off:
+- **A machine:** wake it. Under "Machine settings", put it to sleep while no job runs on it, or turn these on or off:
   - Run jobs. Turning it off stops the jobs running there and sends them back to the queue, where they start over.
   - Automatic sleep: Takt puts it to sleep when it is idle, and wakes it when a job needs it.
   - Interactive mode: Takt keeps cores and memory free for the person using it, and gives its jobs the lowest priority.
