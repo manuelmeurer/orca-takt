@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "takt-sidebar",
   "name": "Sidebar for Takt",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Unofficial. Shows Takt's machines, jobs, queue and agent account usage in the sidebar, and job counts in the status bar. Cancels jobs, wakes machines and switches accounts, each after you confirm.",
   "license": "MIT",
   "repository": "https://github.com/manuelmeurer/orca-takt",
